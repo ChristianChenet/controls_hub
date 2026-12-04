@@ -1,0 +1,26 @@
+import {useEffect,useState} from 'react';
+import {ModalWms} from '../../componentes/ModalWms';
+import {requisitarWms} from '../../servicos/api';
+import type {Sessao} from './EntradaCompras';
+export type FechamentoCompra={divergencias:{produto:number;tipo:'FALTA'|'PARCIAL';destino?:'OUTRA_CARGA'|'OUTRA_UNIDADE';filial?:number;observacao:string}[];avarias:{epc:string;caracteristica:string;observacao:string}[]};
+export function RevisaoRecebimentoCompras({sessao,fechar,confirmar}:{sessao:Sessao;fechar:()=>void;confirmar:(dados:FechamentoCompra)=>Promise<void>}){
+ const faltantes=sessao.produtos.filter(p=>p.contados<p.esperado),avariadas=(sessao.leituras??[]).filter(l=>l.avariada&&!l.recebimento_id);
+ const [div,D]=useState<FechamentoCompra['divergencias']>(faltantes.map(p=>({produto:p.codigo,tipo:'FALTA',observacao:''}))),[av,A]=useState<FechamentoCompra['avarias']>(avariadas.map(l=>({epc:l.epc,caracteristica:'',observacao:''})));
+ const [unidades,U]=useState<{filial:number;descricao:string}[]>([]),[erro,E]=useState(''),[ocupado,O]=useState(false),[aceito,AC]=useState(false);
+ useEffect(()=>{let vivo=true;void requisitarWms<{filial:number;descricao:string}[]>('entrada-compras/unidades').then(r=>{if(vivo)U(r);}).catch(()=>{if(vivo)E('Não foi possível carregar as unidades. Tente novamente.');});return()=>{vivo=false;};},[]);
+ async function salvar(){if(!aceito||ocupado)return;O(true);E('');try{if(div.some(d=>d.tipo==='PARCIAL'&&(!d.destino||(d.destino==='OUTRA_UNIDADE'&&!d.filial))))throw new Error('Informe o destino de cada recebimento parcial.');if(av.some(a=>!a.caracteristica.trim()))throw new Error('Descreva a característica de cada avaria.');await confirmar({divergencias:div,avarias:av});}catch(e){E((e as Error).message);}finally{O(false);}}
+ return <ModalWms titulo="Confirmar recebimento da compra" fechar={()=>{if(!ocupado)fechar();}}><div className="comprasRevisao">
+ <p className={faltantes.length||av.length?'wmsErro':'apAutomatica'} role="status">{faltantes.length||av.length?'Atenção: confira as quantidades e registre as ocorrências antes de confirmar.':'Todos os equipamentos foram conferidos. Confirme para registrar a entrada.'}</p>
+ <h3>NF {sessao.nota.numero} · {sessao.nota.nome}</h3><p>Estoque: filial {sessao.nota.destino_estoque??sessao.nota.filial_estoque}</p>
+ {sessao.produtos.map(p=>{const d=div.find(d=>d.produto===p.codigo);const mudar=(v:Partial<FechamentoCompra['divergencias'][number]>)=>{AC(false);D(div.map(x=>x.produto===p.codigo?{...x,...v}:x));};return <article key={p.codigo} className={d?'comprasDivergencia':'comprasRecebido'}>
+ <strong>{p.codigo} · {p.descricao}</strong><dl><div><dt>Na nota</dt><dd>{p.esperado}</dd></div><div><dt>Conferido</dt><dd>{p.contados}</dd></div><div><dt>Diferença</dt><dd>{p.esperado-p.contados}</dd></div></dl>
+ {d&&<><label>Motivo<select value={d.tipo} onChange={e=>mudar({tipo:e.target.value as 'FALTA'|'PARCIAL',destino:undefined,filial:undefined})}><option value="FALTA">Falta de equipamento</option><option value="PARCIAL">Recebimento parcial</option></select></label>
+ {d.tipo==='PARCIAL'&&<label>O restante será<select value={d.destino??''} onChange={e=>mudar({destino:e.target.value as 'OUTRA_CARGA'|'OUTRA_UNIDADE',filial:undefined})}><option value="">Selecione</option><option value="OUTRA_CARGA">Entregue em outra carga</option><option value="OUTRA_UNIDADE">Entregue em outra unidade</option></select></label>}
+ {d.tipo==='PARCIAL'&&d.destino==='OUTRA_UNIDADE'&&<label>Unidade de entrega<select value={d.filial??''} onChange={e=>mudar({filial:Number(e.target.value)||undefined})}><option value="">Selecione a filial</option>{unidades.map(u=><option key={u.filial} value={u.filial}>{u.filial} · {u.descricao}</option>)}</select></label>}
+ <label>Observação (opcional)<textarea maxLength={2000} value={d.observacao} onChange={e=>mudar({observacao:e.target.value})}/></label></>}
+ </article>;})}
+ {av.map((a,i)=>{const l=avariadas.find(l=>l.epc===a.epc),p=sessao.produtos.find(p=>p.codigo===l?.produto);return <article className="comprasDivergencia" key={a.epc}><strong>Equipamento avariado · {p?.codigo} · {p?.descricao}</strong><p>Série {l?.numero_serie||'Não exigida'} · EPC {a.epc}</p><label>Característica da avaria *<textarea required maxLength={500} value={a.caracteristica} onChange={e=>{AC(false);A(av.map((x,n)=>n===i?{...x,caracteristica:e.target.value}:x));}}/></label><label>Observação (opcional)<textarea maxLength={2000} value={a.observacao} onChange={e=>A(av.map((x,n)=>n===i?{...x,observacao:e.target.value}:x))}/></label><small>Entrada em Semi Novos. Não será disponibilizado como equipamento novo.</small></article>;})}
+ <label className="comprasConfirmarQuantidades"><input type="checkbox" checked={aceito} disabled={ocupado} onChange={e=>AC(e.target.checked)}/>Conferi as quantidades e as ocorrências acima.</label>
+ {erro&&<p role="alert" className="wmsErro">{erro}</p>}<footer><button type="button" className="ghost" disabled={ocupado} onClick={fechar}>Voltar à conferência</button><button type="button" className={faltantes.length||av.length?'comprasBotaoAvaria':'primary'} disabled={!aceito||ocupado} onClick={()=>void salvar()}>{ocupado?'Registrando…':'Confirmar recebimento'}</button></footer>
+ </div></ModalWms>;
+}

@@ -1,0 +1,77 @@
+SET NOCOUNT ON;
+DECLARE @Empresa INT=@empresa_contexto,@Filial INT=NULL,@Item INT=NULL,@NumeroSerie VARCHAR(100)=NULL;
+IF OBJECT_ID('tempdb..#DOC') IS NOT NULL DROP TABLE #DOC;
+IF OBJECT_ID('tempdb..#MOV') IS NOT NULL DROP TABLE #MOV;
+IF OBJECT_ID('tempdb..#SER') IS NOT NULL DROP TABLE #SER;
+IF OBJECT_ID('tempdb..#SALDO') IS NOT NULL DROP TABLE #SALDO;
+IF OBJECT_ID('tempdb..#WMS') IS NOT NULL DROP TABLE #WMS;
+IF OBJECT_ID('tempdb..#CHAVES') IS NOT NULL DROP TABLE #CHAVES;
+IF OBJECT_ID('tempdb..#BAR') IS NOT NULL DROP TABLE #BAR;
+IF OBJECT_ID('tempdb..#BASE') IS NOT NULL DROP TABLE #BASE;
+IF OBJECT_ID('tempdb..#AUX') IS NOT NULL DROP TABLE #AUX;
+-- Documented serial/EPC identities. Prefer the main item; auxiliary rows are used only when it is blank.
+SELECT c.EMPRESA,c.FILIAL FilialDocumento,c.ORCAMENTO,ISNULL(c.FilialEstoque,c.FILIAL) Filial,i.ITEM Codigo,CONVERT(VARCHAR(100),LTRIM(RTRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(i.NO_SERIE,CHAR(9),''),CHAR(10),''),CHAR(11),''),CHAR(12),''),CHAR(13),''),CHAR(160),' ')))) NumeroSerie,
+SUM(ABS(ISNULL(i.QUANTIDADE,0))) Quantidade,MAX(COALESCE(c.DATA_ALTERACAO,c.DataHoraInclusao)) Alteracao INTO #BASE
+FROM dbo.VDORCAMENTOI i JOIN dbo.VDORCAMENTOC c ON c.EMPRESA=i.EMPRESA AND c.FILIAL=i.FILIAL AND c.ORCAMENTO=i.ORCAMENTO
+WHERE c.EMPRESA=@Empresa AND ISNULL(c.SITUACAO,'')<>'C' AND NULLIF(LTRIM(RTRIM(i.NO_SERIE)),'') IS NOT NULL
+AND (@Filial IS NULL OR ISNULL(c.FilialEstoque,c.FILIAL)=@Filial) AND (@Item IS NULL OR i.ITEM=@Item) AND (@NumeroSerie IS NULL OR CONVERT(VARCHAR(100),LTRIM(RTRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(i.NO_SERIE,CHAR(9),''),CHAR(10),''),CHAR(11),''),CHAR(12),''),CHAR(13),''),CHAR(160),' '))))=@NumeroSerie)
+GROUP BY c.EMPRESA,c.FILIAL,c.ORCAMENTO,ISNULL(c.FilialEstoque,c.FILIAL),i.ITEM,CONVERT(VARCHAR(100),LTRIM(RTRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(i.NO_SERIE,CHAR(9),''),CHAR(10),''),CHAR(11),''),CHAR(12),''),CHAR(13),''),CHAR(160),' ')))) OPTION(RECOMPILE);
+SELECT c.EMPRESA,c.FILIAL FilialDocumento,c.ORCAMENTO,ISNULL(c.FilialEstoque,c.FILIAL) Filial,i.ITEM Codigo,LTRIM(RTRIM(n.NumeroSerie)) NumeroSerie,SUM(ABS(ISNULL(n.Quantidade,0))) Quantidade,MAX(COALESCE(c.DATA_ALTERACAO,c.DataHoraInclusao)) Alteracao INTO #AUX
+FROM dbo.VDOrcamentoINumeroSerie n INNER LOOP JOIN dbo.VDORCAMENTOI i ON n.Empresa=i.EMPRESA AND n.Filial=i.FILIAL AND n.Orcamento=i.ORCAMENTO AND n.Item=i.ITEM AND n.Sequencia=i.SEQUENCIA
+INNER LOOP JOIN dbo.VDORCAMENTOC c ON c.EMPRESA=i.EMPRESA AND c.FILIAL=i.FILIAL AND c.ORCAMENTO=i.ORCAMENTO
+WHERE n.Empresa=@Empresa AND ISNULL(c.SITUACAO,'')<>'C' AND NULLIF(LTRIM(RTRIM(i.NO_SERIE)),'') IS NULL AND NULLIF(LTRIM(RTRIM(n.NumeroSerie)),'') IS NOT NULL
+AND (@Filial IS NULL OR ISNULL(c.FilialEstoque,c.FILIAL)=@Filial) AND (@Item IS NULL OR i.ITEM=@Item) AND (@NumeroSerie IS NULL OR LTRIM(RTRIM(n.NumeroSerie))=@NumeroSerie)
+GROUP BY c.EMPRESA,c.FILIAL,c.ORCAMENTO,ISNULL(c.FilialEstoque,c.FILIAL),i.ITEM,LTRIM(RTRIM(n.NumeroSerie)) OPTION(FORCE ORDER,RECOMPILE);
+SELECT * INTO #DOC FROM #BASE UNION ALL SELECT * FROM #AUX;
+CREATE CLUSTERED INDEX IX_DOC ON #DOC(EMPRESA,Filial,Codigo,ORCAMENTO);
+SELECT DISTINCT EMPRESA,Filial,Codigo,CONVERT(VARCHAR(10),ORCAMENTO) Documento INTO #CHAVES FROM #DOC;
+CREATE UNIQUE CLUSTERED INDEX IX_CHAVES ON #CHAVES(EMPRESA,Filial,Codigo,Documento);
+-- Read only posted quantity movements; the instruction's E/S alone does not identify its affected stocks.
+SELECT m.EMPRESA,m.FILIAL,m.ITEM,m.DOCUMENTO,m.TIPO_QTDE,
+ SIGN(ROUND(SUM(CASE h.ENTRADA_SAIDA WHEN 'E' THEN m.QTDE_MOVIMENTO WHEN 'S' THEN -m.QTDE_MOVIMENTO ELSE 0 END),6)) Direcao,
+ MAX(m.DATA_ALTERACAO) Alteracao INTO #MOV
+FROM #CHAVES ch INNER HASH JOIN dbo.CEMOVQTDE m ON m.EMPRESA=ch.EMPRESA AND m.FILIAL=ch.Filial AND m.ITEM=ch.Codigo AND m.DOCUMENTO=ch.Documento JOIN dbo.CEHISTQTDE h ON h.EMPRESA=m.EMPRESA AND h.HIST_QTDE=m.HIST_QTDE
+WHERE m.EMPRESA=@Empresa AND m.TIPO_QTDE IN(9,11) AND m.DATA<=GETDATE() AND (@Filial IS NULL OR m.FILIAL=@Filial) AND (@Item IS NULL OR m.ITEM=@Item)
+GROUP BY m.EMPRESA,m.FILIAL,m.ITEM,m.DOCUMENTO,m.TIPO_QTDE;
+CREATE CLUSTERED INDEX IX_MOV ON #MOV(EMPRESA,FILIAL,ITEM,DOCUMENTO,TIPO_QTDE);
+SELECT d.EMPRESA,d.Filial,d.Codigo,d.NumeroSerie,
+ SUM(CASE WHEN m.Direcao>0 THEN d.Quantidade ELSE 0 END) Entrada,SUM(CASE WHEN m.Direcao<0 THEN d.Quantidade ELSE 0 END) Saida,
+ SUM(m.Direcao*d.Quantidade) Quantidade,
+ SUM(CASE WHEN m.TIPO_QTDE=9 THEN m.Direcao*d.Quantidade ELSE 0 END) Fisico,
+ SUM(CASE WHEN m.TIPO_QTDE=11 THEN m.Direcao*d.Quantidade ELSE 0 END) SemiNovos,
+ MAX(COALESCE(m.Alteracao,d.Alteracao)) Alteracao INTO #SER
+FROM #DOC d JOIN #MOV m ON m.EMPRESA=d.EMPRESA AND m.FILIAL=d.Filial AND m.ITEM=d.Codigo AND m.DOCUMENTO=CONVERT(VARCHAR(10),d.ORCAMENTO)
+GROUP BY d.EMPRESA,d.Filial,d.Codigo,d.NumeroSerie;
+CREATE CLUSTERED INDEX IX_SER ON #SER(Codigo,NumeroSerie,Filial);
+SELECT s.EMPRESA,s.FILIAL,s.ITEM,SUM(CASE WHEN s.TIPO_QTDE=9 THEN s.QTDE_SALDO ELSE 0 END) Fisico,SUM(CASE WHEN s.TIPO_QTDE=11 THEN s.QTDE_SALDO ELSE 0 END) SemiNovos INTO #SALDO
+FROM dbo.CEMOVQTDEITEM s WHERE s.EMPRESA=@Empresa AND s.TIPO_QTDE IN(9,11) AND (@Filial IS NULL OR s.FILIAL=@Filial) AND (@Item IS NULL OR s.ITEM=@Item) GROUP BY s.EMPRESA,s.FILIAL,s.ITEM;
+SELECT s.Filial FilialSerie,s.Codigo,s.NumeroSerie,m.Sequencia,m.EPC,ar.Filial,c.Descricao,c.Armazem,
+ROW_NUMBER() OVER(PARTITION BY s.Filial,s.Codigo,s.NumeroSerie ORDER BY CASE WHEN ar.Filial=s.Filial THEN 0 ELSE 1 END,CASE WHEN m.FlagSituacao=1 THEN 0 ELSE 1 END,m.DataHoraInclusao DESC,m.Sequencia DESC) ordem INTO #WMS
+FROM #SER s INNER HASH JOIN dbo.CEMovimentacaoCelula m ON m.Item=s.Codigo AND LTRIM(RTRIM(m.NumeroSerie))=s.NumeroSerie LEFT JOIN dbo.CECelula c ON c.CodigoReduzido=m.CodigoReduzido LEFT JOIN dbo.CEArmazem ar ON ar.Armazem=c.Armazem WHERE s.Fisico<>0 OR s.SemiNovos<>0;
+CREATE CLUSTERED INDEX IX_WMS ON #WMS(Codigo,NumeroSerie,FilialSerie,ordem);
+SELECT EMPRESA,ITEM,CODIGOBARRAS,MAX(CASE WHEN FlagTipo=3 THEN NULLIF(LTRIM(RTRIM(REFERENCIA)),'') END) REFERENCIA,MAX(CASE WHEN FlagTipo=6 THEN 1 ELSE 0 END) SemSerie INTO #BAR FROM dbo.CECODIGOBARRAS WHERE EMPRESA=@Empresa AND FlagTipo IN(3,6) AND (@Item IS NULL OR ITEM=@Item) GROUP BY EMPRESA,ITEM,CODIGOBARRAS;
+CREATE UNIQUE CLUSTERED INDEX IX_BAR ON #BAR(EMPRESA,ITEM,CODIGOBARRAS);
+;WITH Resultado AS(
+ SELECT s.Filial,s.Codigo,i.DESCRICAO Descricao,s.NumeroSerie AS [Numero de Serie],
+ COALESCE(NULLIF(b.REFERENCIA,''),u.EPC,w.EPC,CASE WHEN b.SemSerie=1 THEN s.NumeroSerie END) EPC,
+ CASE WHEN s.SemiNovos>0 AND u.Filial= s.Filial THEN COALESCE(u.Localizacao,'SEM ENDERECO - BARRACAO '+u.Barracao)
+ WHEN w.Sequencia IS NULL THEN 'SEM LOCALIZACAO WMS' WHEN w.Filial<>s.Filial THEN 'OUTRA FILIAL: '+CONVERT(VARCHAR(12),w.Filial)+' / '+ISNULL(w.Descricao,'SEM CELULA') ELSE ISNULL(REPLACE(w.Descricao,'-',''),'SEM CELULA') END Localizacao,
+ s.Entrada,s.Saida,s.Quantidade,s.Alteracao [Ultima Alteracao],s.Fisico,s.SemiNovos,
+ CASE WHEN u.EPC=s.NumeroSerie AND u.NumeroSerie IS NULL OR b.SemSerie=1 THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END SemSerie,CASE WHEN s.SemiNovos>0 AND u.Filial=s.Filial THEN u.Barracao WHEN w.Filial=s.Filial THEN CONVERT(VARCHAR(30),w.Armazem) ELSE NULL END Barracao
+ FROM #SER s JOIN dbo.CEITEM i ON i.EMPRESA=s.EMPRESA AND i.ITEM=s.Codigo
+ LEFT JOIN #BAR b ON b.EMPRESA=s.EMPRESA AND b.ITEM=s.Codigo AND b.CODIGOBARRAS=s.NumeroSerie
+ OUTER APPLY(SELECT TOP(1) cu.EPC,cu.NumeroSerie,cu.Filial,cu.Barracao,cu.Localizacao FROM dbo.CSH_WmsUnidades cu WHERE cu.Empresa=s.EMPRESA AND cu.Item=s.Codigo AND (cu.NumeroSerie=s.NumeroSerie OR cu.EPC=s.NumeroSerie) ORDER BY CASE WHEN cu.Filial=s.Filial THEN 0 ELSE 1 END,cu.AtualizadoEm DESC) u
+ LEFT JOIN #WMS w ON w.Codigo=s.Codigo AND w.NumeroSerie=s.NumeroSerie AND w.FilialSerie=s.Filial AND w.ordem=1
+ WHERE s.Fisico<>0 OR s.SemiNovos<>0
+ UNION ALL
+ SELECT a.FILIAL,a.ITEM,i.DESCRICAO,'DIFERENÇA DE ESTOQUE','DIFERENÇA DE ESTOQUE','DIFERENÇA DE ESTOQUE',
+ CASE WHEN a.Fisico+a.SemiNovos-ISNULL(d.Quantidade,0)>0 THEN a.Fisico+a.SemiNovos-ISNULL(d.Quantidade,0) ELSE 0 END,
+ CASE WHEN a.Fisico+a.SemiNovos-ISNULL(d.Quantidade,0)<0 THEN ISNULL(d.Quantidade,0)-a.Fisico-a.SemiNovos ELSE 0 END,
+ a.Fisico+a.SemiNovos-ISNULL(d.Quantidade,0),NULL,a.Fisico-ISNULL(d.Fisico,0),a.SemiNovos-ISNULL(d.SemiNovos,0),CAST(0 AS BIT),CAST(NULL AS VARCHAR(30))
+ FROM #SALDO a JOIN dbo.CEITEM i ON i.EMPRESA=a.EMPRESA AND i.ITEM=a.ITEM
+ LEFT JOIN(SELECT Filial,Codigo,SUM(Quantidade) Quantidade,SUM(Fisico) Fisico,SUM(SemiNovos) SemiNovos FROM #SER GROUP BY Filial,Codigo) d ON d.Filial=a.FILIAL AND d.Codigo=a.ITEM
+ WHERE (a.Fisico<>ISNULL(d.Fisico,0) OR a.SemiNovos<>ISNULL(d.SemiNovos,0))
+ AND i.DATAINATIVACAO IS NULL AND EXISTS(SELECT 1 FROM dbo.CEESTRUTURA x WHERE x.EMPRESA=i.EMPRESA AND x.ITEM=i.ITEM AND x.REFERENCIA IS NOT NULL AND x.NIVEL01=1)
+ AND EXISTS(SELECT 1 FROM dbo.CEITEMARCONDICIONADO x WHERE x.EMPRESA=i.EMPRESA AND x.ITEM=i.ITEM)
+)
+SELECT * FROM Resultado WHERE Localizacao NOT LIKE '%BALAN%' ORDER BY Localizacao,[Ultima Alteracao];

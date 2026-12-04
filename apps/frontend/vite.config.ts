@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
         '127.0.0.1',
         '192.168.1.70',
         'frete.monvizo.com.br',
+        '.ts.net',
         '.trycloudflare.com',
         '.ngrok-free.dev',
         'augmented-pouch-monogram.ngrok-free.dev'

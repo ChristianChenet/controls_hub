@@ -93,6 +93,10 @@ function texto(valor: unknown) {
   return String(valor ?? '').trim();
 }
 
+function somenteDigitos(valor: unknown) {
+  return String(valor ?? '').replace(/\D/g, '');
+}
+
 function numero(valor: unknown, padrao = 0) {
   const convertido = Number(String(valor ?? '').replace(',', '.'));
   return Number.isFinite(convertido) ? convertido : padrao;
@@ -410,15 +414,17 @@ export async function listarDepartamentosFrota(empresaId: number) {
 
 export async function salvarDepartamentoFrota(empresaId: number, dados: Record<string, unknown>, usuarioId: number) {
   const registro = await consultarUm(
-    `INSERT INTO frota_departamentos (empresa_id, codigo_decis, descricao, filial_decis, codigo_origem_decis, ativo, criado_por_usuario_id)
-    VALUES ($1, $2, $3, $4, $5, COALESCE($6, TRUE), $7)
+    `INSERT INTO frota_departamentos (empresa_id, codigo_decis, descricao, filial_decis, codigo_origem_decis, email_gerente, email_financeiro, ativo, criado_por_usuario_id)
+    VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), COALESCE($8, TRUE), $9)
     ON CONFLICT (empresa_id, codigo_decis) DO UPDATE SET
       descricao = EXCLUDED.descricao,
       filial_decis = EXCLUDED.filial_decis,
       codigo_origem_decis = EXCLUDED.codigo_origem_decis,
+      email_gerente = EXCLUDED.email_gerente,
+      email_financeiro = EXCLUDED.email_financeiro,
       ativo = EXCLUDED.ativo,
       alterado_em = NOW(),
-      alterado_por_usuario_id = $7
+      alterado_por_usuario_id = $9
     RETURNING *`,
     [
       empresaId,
@@ -426,6 +432,8 @@ export async function salvarDepartamentoFrota(empresaId: number, dados: Record<s
       dados.descricao,
       dados.filial_decis ?? null,
       dados.codigo_origem_decis ?? null,
+      texto(dados.email_gerente),
+      texto(dados.email_financeiro),
       dados.ativo ?? true,
       usuarioId
     ]
@@ -440,6 +448,7 @@ export async function listarMotoristasFrota() {
       m.id,
       m.codigo_decis,
       m.nome,
+      m.cpf,
       m.usuario_id,
       u.nome AS usuario_nome,
       m.departamento_id,
@@ -450,8 +459,12 @@ export async function listarMotoristasFrota() {
       aj.nome AS ajudante_padrao_nome,
       m.coordenador_padrao_motorista_id,
       cp.nome AS coordenador_padrao_nome,
+      m.prioriza_coordenador_padrao,
       m.coordenador,
       m.codigo_coordenador_decis,
+      m.email,
+      m.email_notificacao,
+      m.vendedor,
       m.ativo
     FROM frota_motoristas m
     LEFT JOIN usuarios u ON u.id = m.usuario_id
@@ -503,43 +516,58 @@ export async function salvarMotoristaFrota(dados: Record<string, unknown>, usuar
     `INSERT INTO frota_motoristas (
       codigo_decis,
       nome,
+      cpf,
       usuario_id,
       departamento_id,
       ajudante,
       ajudante_padrao,
       ajudante_padrao_motorista_id,
       coordenador_padrao_motorista_id,
+      prioriza_coordenador_padrao,
       coordenador,
       codigo_coordenador_decis,
+      email,
+      email_notificacao,
+      vendedor,
       ativo,
       criado_por_usuario_id
     )
-    VALUES ($1, $2, $3, $4, COALESCE($5, FALSE), NULLIF($6, ''), $7, $8, COALESCE($9, FALSE), CASE WHEN COALESCE($9, FALSE) THEN NULLIF($10, '') ELSE NULL END, COALESCE($11, TRUE), $12)
+    VALUES ($1, $2, NULLIF(REGEXP_REPLACE(COALESCE($3::TEXT, ''), '\\D', '', 'g'), ''), $4, $5, COALESCE($6, FALSE), NULLIF($7, ''), $8, $9, COALESCE($10, FALSE), COALESCE($11, FALSE), CASE WHEN COALESCE($11, FALSE) THEN NULLIF($12, '') ELSE NULL END, NULLIF($13, ''), NULLIF($14, ''), COALESCE($15, FALSE), COALESCE($16, TRUE), $17)
     ON CONFLICT (codigo_decis) DO UPDATE SET
       nome = EXCLUDED.nome,
+      cpf = EXCLUDED.cpf,
       usuario_id = EXCLUDED.usuario_id,
       departamento_id = EXCLUDED.departamento_id,
       ajudante = EXCLUDED.ajudante,
       ajudante_padrao = EXCLUDED.ajudante_padrao,
       ajudante_padrao_motorista_id = EXCLUDED.ajudante_padrao_motorista_id,
       coordenador_padrao_motorista_id = EXCLUDED.coordenador_padrao_motorista_id,
+      prioriza_coordenador_padrao = EXCLUDED.prioriza_coordenador_padrao,
       coordenador = EXCLUDED.coordenador,
       codigo_coordenador_decis = EXCLUDED.codigo_coordenador_decis,
+      email = EXCLUDED.email,
+      email_notificacao = EXCLUDED.email_notificacao,
+      vendedor = EXCLUDED.vendedor,
       ativo = EXCLUDED.ativo,
       alterado_em = NOW(),
-      alterado_por_usuario_id = $12
+      alterado_por_usuario_id = $17
     RETURNING *`,
     [
       dados.codigo_decis,
       dados.nome,
+      dados.cpf ?? null,
       dados.usuario_id ? Number(dados.usuario_id) : null,
       dados.departamento_id ? Number(dados.departamento_id) : null,
       dados.ajudante ?? false,
       dados.ajudante_padrao ?? null,
       dados.ajudante_padrao_motorista_id ? Number(dados.ajudante_padrao_motorista_id) : null,
       dados.coordenador_padrao_motorista_id ? Number(dados.coordenador_padrao_motorista_id) : null,
+      dados.prioriza_coordenador_padrao ?? false,
       dados.coordenador ?? false,
       dados.codigo_coordenador_decis ?? null,
+      texto(dados.email),
+      texto(dados.email_notificacao),
+      dados.vendedor ?? false,
       dados.ativo ?? true,
       usuarioId
     ]
@@ -662,6 +690,111 @@ export async function gerarUsuarioMotoristaFrota(empresaId: number, motoristaId:
     await cliente.query('COMMIT');
     await registrarHistoricoFrota({ empresaId, usuarioId, operacao: 'GERAR_USUARIO_MOTORISTA', tabelaAfetada: 'frota_motoristas', registroId: motoristaId, valorPosterior: { usuario_id: novoUsuario.id, email: novoUsuario.email, perfil_id: perfilPadraoId } });
     return { ...novoUsuario, perfil_nome: perfil.nome, senha_inicial: 'controls', alterar_senha_proximo_login: true };
+  } catch (error) {
+    await cliente.query('ROLLBACK');
+    throw error;
+  } finally {
+    cliente.release();
+  }
+}
+
+export async function gerarUsuarioMotoristaPessoaBi(empresaId: number, motoristaId: number, perfilId: number, usuarioId: number) {
+  if (!perfilId) {
+    throw new Error('Selecione o perfil do usuario que sera criado.');
+  }
+
+  const motorista = await consultarUm<{ id: number; nome: string; cpf: string | null; email: string | null; email_notificacao: string | null; usuario_id: number | null }>(
+    `SELECT id, nome, cpf, email, email_notificacao, usuario_id
+    FROM frota_motoristas
+    WHERE id = $1
+      AND excluido = FALSE
+      AND ativo = TRUE`,
+    [motoristaId]
+  );
+  if (!motorista) {
+    throw new Error('Motorista/Pessoa nao encontrado.');
+  }
+  if (motorista.usuario_id) {
+    throw new Error('Motorista/Pessoa ja possui usuario vinculado.');
+  }
+
+  const email = (texto(motorista.email_notificacao) || texto(motorista.email)).split(';').map((item) => item.trim()).filter(Boolean)[0] ?? '';
+  if (!email) {
+    throw new Error('Informe o E-mail Notificacao ou E-mail no cadastro antes de criar o usuario.');
+  }
+
+  const cpfDigitos = somenteDigitos(motorista.cpf);
+  if (cpfDigitos.length < 4) {
+    throw new Error('Informe um CPF valido no cadastro antes de criar o usuario.');
+  }
+  const senhaInicial = cpfDigitos.slice(0, 4);
+
+  const perfil = await consultarUm<{ id: number; nome: string }>(
+    `SELECT id, nome
+    FROM perfis
+    WHERE id = $1
+      AND ativo = TRUE
+      AND excluido = FALSE`,
+    [perfilId]
+  );
+  if (!perfil) {
+    throw new Error('Perfil selecionado nao foi encontrado.');
+  }
+
+  const emailExistente = await consultarUm<{ id: number }>(
+    `SELECT id
+    FROM usuarios
+    WHERE LOWER(email) = LOWER($1)
+      AND excluido = FALSE`,
+    [email]
+  );
+  if (emailExistente) {
+    throw new Error(`Ja existe usuario cadastrado com o e-mail ${email}.`);
+  }
+
+  const cliente = await banco.connect();
+  try {
+    await cliente.query('BEGIN');
+    const usuarioCriado = await cliente.query<{ id: number; nome: string; email: string }>(
+      `INSERT INTO usuarios (
+        perfil_id,
+        nome,
+        email,
+        senha_hash,
+        ativo,
+        administrador,
+        superadmin,
+        alterar_senha_proximo_login,
+        criado_por_usuario_id
+      )
+      VALUES ($1, $2, LOWER($3), CRYPT($4, GEN_SALT('bf')), TRUE, FALSE, FALSE, TRUE, $5)
+      RETURNING id, nome, email`,
+      [perfilId, motorista.nome, email, senhaInicial, usuarioId]
+    );
+    const novoUsuario = usuarioCriado.rows[0];
+
+    await cliente.query(
+      `INSERT INTO usuarios_empresas (usuario_id, empresa_id, padrao, ativo)
+      VALUES ($1, $2, TRUE, TRUE)
+      ON CONFLICT (usuario_id, empresa_id) DO UPDATE SET
+        padrao = TRUE,
+        ativo = TRUE`,
+      [novoUsuario.id, empresaId]
+    );
+
+    await cliente.query(
+      `UPDATE frota_motoristas
+      SET usuario_id = $1,
+        alterado_em = NOW(),
+        alterado_por_usuario_id = $2
+      WHERE id = $3
+        AND usuario_id IS NULL`,
+      [novoUsuario.id, usuarioId, motoristaId]
+    );
+
+    await cliente.query('COMMIT');
+    await registrarHistoricoFrota({ empresaId, usuarioId, operacao: 'GERAR_USUARIO_MOTORISTA_PESSOA_BI', tabelaAfetada: 'frota_motoristas', registroId: motoristaId, valorPosterior: { usuario_id: novoUsuario.id, email: novoUsuario.email, perfil_id: perfilId } });
+    return { ...novoUsuario, perfil_nome: perfil.nome, senha_inicial: senhaInicial, alterar_senha_proximo_login: true };
   } catch (error) {
     await cliente.query('ROLLBACK');
     throw error;
@@ -801,6 +934,14 @@ export async function listarVeiculosFrota(empresaId: number) {
       v.motorista_id,
       m.nome AS motorista_nome,
       v.odometro_atual,
+      v.rntrc,
+      v.tipo_rodado_mdfe,
+      v.tipo_carroceria_mdfe,
+      v.uf_licenciamento_mdfe,
+      v.tara_kg_mdfe,
+      v.capacidade_kg_mdfe,
+      v.capacidade_m3_mdfe,
+      v.capacidade_expedicao_m3,
       v.ativo
     FROM frota_veiculos v
     LEFT JOIN frota_departamentos d ON d.id = v.departamento_id
@@ -813,18 +954,31 @@ export async function listarVeiculosFrota(empresaId: number) {
 }
 
 export async function salvarVeiculoFrota(empresaId: number, dados: Record<string, unknown>, usuarioId: number) {
+  const capacidade=dados.capacidade_expedicao_m3==null||dados.capacidade_expedicao_m3===''?null:Number(String(dados.capacidade_expedicao_m3).replace(',','.'));
+  if(capacidade!==null&&(!Number.isFinite(capacidade)||capacidade<=0||capacidade>999999999||Math.abs(capacidade*1000-Math.round(capacidade*1000))>.00001))throw new Error('Capacidade Expedição (m³) deve ser positiva e ter no máximo três casas decimais.');
   const registro = await consultarUm(
-    `INSERT INTO frota_veiculos (codigo_decis, placa, modelo, departamento_id, motorista_id, odometro_atual, ativo, criado_por_usuario_id)
-    VALUES ($1, $2, $3, $4, $5, COALESCE($6::NUMERIC, 0), COALESCE($7, TRUE), $8)
+    `INSERT INTO frota_veiculos (
+      codigo_decis, placa, modelo, departamento_id, motorista_id, odometro_atual, rntrc, tipo_rodado_mdfe,
+      tipo_carroceria_mdfe, uf_licenciamento_mdfe, tara_kg_mdfe, capacidade_kg_mdfe, capacidade_m3_mdfe, ativo, criado_por_usuario_id,capacidade_expedicao_m3
+    )
+    VALUES ($1, $2, $3, $4, $5, COALESCE($6::NUMERIC, 0), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), COALESCE($11::NUMERIC, 0), COALESCE($12::NUMERIC, 0), COALESCE($13::NUMERIC, 0), COALESCE($14, TRUE), $15,$16)
     ON CONFLICT (placa) DO UPDATE SET
       codigo_decis = EXCLUDED.codigo_decis,
       modelo = EXCLUDED.modelo,
       departamento_id = EXCLUDED.departamento_id,
       motorista_id = EXCLUDED.motorista_id,
       odometro_atual = EXCLUDED.odometro_atual,
+      rntrc = EXCLUDED.rntrc,
+      tipo_rodado_mdfe = EXCLUDED.tipo_rodado_mdfe,
+      tipo_carroceria_mdfe = EXCLUDED.tipo_carroceria_mdfe,
+      uf_licenciamento_mdfe = EXCLUDED.uf_licenciamento_mdfe,
+      tara_kg_mdfe = EXCLUDED.tara_kg_mdfe,
+      capacidade_kg_mdfe = EXCLUDED.capacidade_kg_mdfe,
+      capacidade_m3_mdfe = EXCLUDED.capacidade_m3_mdfe,
+      capacidade_expedicao_m3=COALESCE(EXCLUDED.capacidade_expedicao_m3,frota_veiculos.capacidade_expedicao_m3),
       ativo = EXCLUDED.ativo,
       alterado_em = NOW(),
-      alterado_por_usuario_id = $8
+      alterado_por_usuario_id = $15
     RETURNING *`,
     [
       dados.codigo_decis ?? null,
@@ -833,8 +987,15 @@ export async function salvarVeiculoFrota(empresaId: number, dados: Record<string
       dados.departamento_id ? Number(dados.departamento_id) : null,
       dados.motorista_id ? Number(dados.motorista_id) : null,
       dados.odometro_atual ?? 0,
+      dados.rntrc ?? null,
+      dados.tipo_rodado_mdfe ?? null,
+      dados.tipo_carroceria_mdfe ?? null,
+      String(dados.uf_licenciamento_mdfe ?? '').toUpperCase().slice(0, 2) || null,
+      dados.tara_kg_mdfe ?? 0,
+      dados.capacidade_kg_mdfe ?? 0,
+      dados.capacidade_m3_mdfe ?? 0,
       dados.ativo ?? true,
-      usuarioId
+      usuarioId,capacidade
     ]
   );
   await registrarHistoricoFrota({ empresaId, usuarioId, operacao: 'SALVAR_VEICULO', tabelaAfetada: 'frota_veiculos', registroId: registro?.id, valorPosterior: registro });
@@ -1883,7 +2044,7 @@ export async function listarApontamentosKmFrota(filtros: FiltrosKmFrota) {
       coord_pedido.nome AS coordenador_pedido_motorista_nome,
       coord_padrao.id AS coordenador_padrao_motorista_id,
       coord_padrao.nome AS coordenador_padrao_motorista_nome,
-      COALESCE(coord_pedido.nome, coord_padrao.nome, 'SEM COORDENADOR') AS coordenador_encontrado,
+      COALESCE(coord_efetivo.nome, 'SEM COORDENADOR') AS coordenador_encontrado,
       p.filial_decis,
       msp.descricao AS motivo_sem_pedido_descricao,
       m.nome AS motorista_nome,
@@ -1910,7 +2071,10 @@ export async function listarApontamentosKmFrota(filtros: FiltrosKmFrota) {
     LEFT JOIN usuarios ualt ON ualt.id = a.usuario_ultima_alteracao_id
     LEFT JOIN frota_motoristas coord_pedido ON coord_pedido.coordenador = TRUE AND coord_pedido.usuario_id IS NOT NULL AND coord_pedido.codigo_coordenador_decis = p.codigo_coordenador_decis AND coord_pedido.excluido = FALSE
     LEFT JOIN frota_motoristas coord_padrao ON coord_padrao.id = m.coordenador_padrao_motorista_id AND coord_padrao.coordenador = TRUE AND coord_padrao.usuario_id IS NOT NULL AND coord_padrao.excluido = FALSE
-    LEFT JOIN frota_motoristas coord_efetivo ON coord_efetivo.id = COALESCE(coord_pedido.id, coord_padrao.id)
+    LEFT JOIN frota_motoristas coord_efetivo ON coord_efetivo.id = CASE
+      WHEN COALESCE(m.prioriza_coordenador_padrao, FALSE) THEN COALESCE(coord_padrao.id, coord_pedido.id)
+      ELSE COALESCE(coord_pedido.id, coord_padrao.id)
+    END
     WHERE ${consultaBase.where}
     ORDER BY a.data_apontamento DESC, a.id DESC`,
     consultaBase.params
@@ -1930,7 +2094,10 @@ export async function listarApontamentosKmFrota(filtros: FiltrosKmFrota) {
     LEFT JOIN frota_departamentos d ON d.id = a.departamento_id
     LEFT JOIN frota_motoristas coord_pedido ON coord_pedido.coordenador = TRUE AND coord_pedido.usuario_id IS NOT NULL AND coord_pedido.codigo_coordenador_decis = p.codigo_coordenador_decis AND coord_pedido.excluido = FALSE
     LEFT JOIN frota_motoristas coord_padrao ON coord_padrao.id = m.coordenador_padrao_motorista_id AND coord_padrao.coordenador = TRUE AND coord_padrao.usuario_id IS NOT NULL AND coord_padrao.excluido = FALSE
-    LEFT JOIN frota_motoristas coord_efetivo ON coord_efetivo.id = COALESCE(coord_pedido.id, coord_padrao.id)
+    LEFT JOIN frota_motoristas coord_efetivo ON coord_efetivo.id = CASE
+      WHEN COALESCE(m.prioriza_coordenador_padrao, FALSE) THEN COALESCE(coord_padrao.id, coord_pedido.id)
+      ELSE COALESCE(coord_pedido.id, coord_padrao.id)
+    END
     WHERE ${consultaBase.where}`,
     consultaBase.params
   );
@@ -2206,7 +2373,10 @@ export async function validarApontamentosKmFrota(empresaId: number, ids: number[
       p.pedido,
       p.codigo_coordenador_decis,
       d.codigo_origem_decis,
-      COALESCE(coord_pedido.id, coord_padrao.id) AS coordenador_motorista_id
+      CASE
+        WHEN COALESCE(m.prioriza_coordenador_padrao, FALSE) THEN COALESCE(coord_padrao.id, coord_pedido.id)
+        ELSE COALESCE(coord_pedido.id, coord_padrao.id)
+      END AS coordenador_motorista_id
     FROM frota_apontamentos_km a
     LEFT JOIN frota_pedidos_venda p ON p.id = a.pedido_venda_id
     LEFT JOIN frota_departamentos d ON d.id = a.departamento_id

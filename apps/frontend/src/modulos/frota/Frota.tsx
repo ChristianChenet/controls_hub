@@ -1,4 +1,4 @@
-import { BadgeCheck, Ban, CalendarDays, Car, CheckSquare, ClipboardList, Clock, FileSpreadsheet, FileUp, Filter, Gauge, History, KeyRound, LayoutGrid, PanelRightOpen, Printer, RefreshCw, Settings, ShieldCheck, Trash2, UserCog, Users } from 'lucide-react';
+import { BadgeCheck, Ban, CalendarDays, Car, CheckSquare, ClipboardList, Clock, FileSpreadsheet, FileUp, Filter, Gauge, History, KeyRound, LayoutGrid, PanelRightOpen, Pencil, Plus, Printer, RefreshCw, Search, Settings, ShieldCheck, Trash2, UserCog, Users, X } from 'lucide-react';
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   buscarDashboardFrota,
@@ -399,18 +399,23 @@ function linhasPlanilhaParaMatriz(arquivo: File, aoProgresso?: (progresso: Progr
           resolve(linhas.map((linha: Array<string | number | Date>) => linha.map((valor: string | number | Date) => String(valor ?? '').trim())));
           return;
         }
-        const textoArquivo = String(leitor.result ?? '');
+        const conteudo = leitor.result;
+        if (!(conteudo instanceof ArrayBuffer)) {
+          throw new Error('O arquivo nao retornou um conteudo valido para leitura.');
+        }
+        let textoArquivo = '';
+        try {
+          textoArquivo = new TextDecoder('utf-8', { fatal: true }).decode(conteudo);
+        } catch {
+          textoArquivo = new TextDecoder('windows-1252').decode(conteudo);
+        }
         resolve(parseCsv(textoArquivo));
       } catch (error) {
         reject(error);
       }
     };
 
-    if (arquivo.name.toLowerCase().endsWith('.xls') || arquivo.name.toLowerCase().endsWith('.xlsx')) {
-      leitor.readAsArrayBuffer(arquivo);
-    } else {
-      leitor.readAsText(arquivo);
-    }
+    leitor.readAsArrayBuffer(arquivo);
   });
 }
 
@@ -800,6 +805,13 @@ function prepararMatrizImportacao(matriz: string[][], configuracao: Configuracao
     .slice(colunaInicial)
     .map((valor, indice) => String(valor || `coluna_${indice + 1}`).trim())
     .filter(Boolean);
+  const amostraPrimeiraColuna = matriz
+    .slice(linhaInicialDados, Math.min(linhaFinalDados, linhaInicialDados + 10))
+    .map((linha) => String(linha[colunaInicial] ?? '').trim())
+    .filter(Boolean);
+  if (cabecalhos.length && amostraPrimeiraColuna.some(dataHoraImportacaoValida) && !normalizarTextoCabecalho(cabecalhos[0]).includes('data hora')) {
+    cabecalhos[0] = 'Data/Hora';
+  }
   const linhas = matriz
     .slice(linhaInicialDados, linhaFinalDados)
     .map((linha) => linha.slice(colunaInicial, colunaInicial + cabecalhos.length).map((valor) => String(valor ?? '').trim()))
@@ -823,6 +835,13 @@ function sugerirMapeamento(cabecalhos: string[], mapeamentoAtual: RegistroGeneri
     desconto: ['desconto', 'desc'],
     total: ['total', 'valor final', 'valor liquido']
   };
+  const cabecalhosAtuais = new Set(cabecalhos);
+  const mapeamentoValido = Object.entries(mapeamentoAtual).reduce<RegistroGenerico>((acumulador, [campo, cabecalho]) => {
+    if (cabecalhosAtuais.has(String(cabecalho ?? ''))) {
+      acumulador[campo] = cabecalho;
+    }
+    return acumulador;
+  }, {});
   return Object.entries(sinonimos).reduce<RegistroGenerico>((acumulador, [campo, opcoes]) => {
     if (acumulador[campo]) return acumulador;
     const encontrado = cabecalhos.find((cabecalho) => {
@@ -833,7 +852,7 @@ function sugerirMapeamento(cabecalhos: string[], mapeamentoAtual: RegistroGeneri
       acumulador[campo] = encontrado;
     }
     return acumulador;
-  }, { ...mapeamentoAtual });
+  }, mapeamentoValido);
 }
 
 function temValorImportacao(valor: unknown) {
@@ -1179,6 +1198,12 @@ export function ImportacaoFrota() {
     setMensagemModalVinculo('');
     if (!fornecedorId) {
       setErro('Selecione o fornecedor.');
+      return;
+    }
+    if (!linhasMapeadas.length) {
+      setResultado(null);
+      setResultadoAberto(false);
+      setErro('Nenhuma linha valida foi encontrada para importar. Confira o cabecalho detectado e o mapeamento das colunas.');
       return;
     }
     await salvarMapeamentoImportacaoFrota(fornecedorId, mapeamento);
@@ -2308,7 +2333,6 @@ function ApontamentoKmFormulario({
             <p><span>Pedido</span><strong>{String(pedidoSelecionado.pedido)}</strong></p>
             <p><span>Cliente</span><strong>{String(pedidoSelecionado.cliente_nome ?? pedidoSelecionado.cliente)} {pedidoSelecionado.cliente_codigo_decis ? `(${pedidoSelecionado.cliente_codigo_decis})` : ''}</strong></p>
             <p><span>Coordenador</span><strong>{String(pedidoSelecionado.coordenador_nome ?? pedidoSelecionado.coordenador ?? '-')} {pedidoSelecionado.codigo_coordenador_decis ? `(${pedidoSelecionado.codigo_coordenador_decis})` : ''}</strong></p>
-            <p><span>Valor</span><strong>{moeda(pedidoSelecionado.valor)}</strong></p>
             <p><span>Data</span><strong>{dataBr(pedidoSelecionado.data_pedido)}</strong></p>
           </div>
         )}
@@ -2973,6 +2997,237 @@ export function ConfiguracoesFrota() {
   );
 }
 
+function IndicadorSimNao({ valor, destaque = false }: { valor: unknown; destaque?: boolean }) {
+  const ativo = Boolean(valor);
+  return <span className={`motoristaBooleano ${ativo ? 'sim' : 'nao'} ${destaque && ativo ? 'destaque' : ''}`}>{ativo ? 'Sim' : 'Nao'}</span>;
+}
+
+function CadastroMotoristasFrota({ departamentos, usuarios }: { departamentos: RegistroGenerico[]; usuarios: RegistroGenerico[] }) {
+  const formularioInicial: RegistroGenerico = {
+    codigo_decis: '',
+    nome: '',
+    cpf: '',
+    usuario_id: null,
+    departamento_id: null,
+    ajudante: false,
+    ajudante_padrao_motorista_id: null,
+    coordenador_padrao_motorista_id: null,
+    prioriza_coordenador_padrao: false,
+    coordenador: false,
+    codigo_coordenador_decis: '',
+    vendedor: false,
+    email: '',
+    email_notificacao: '',
+    ativo: true
+  };
+  const [linhas, setLinhas] = useState<RegistroGenerico[]>([]);
+  const [formulario, setFormulario] = useState<RegistroGenerico>(formularioInicial);
+  const [editorAberto, setEditorAberto] = useState(false);
+  const [busca, setBusca] = useState('');
+  const [filtroCoordenador, setFiltroCoordenador] = useState('');
+  const [filtroAjudante, setFiltroAjudante] = useState('TODOS');
+  const [filtroPrioridade, setFiltroPrioridade] = useState('TODOS');
+  const [filtroSituacao, setFiltroSituacao] = useState('ATIVOS');
+  const [pagina, setPagina] = useState(1);
+  const [porPagina, setPorPagina] = useState(10);
+  const [carregando, setCarregando] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [mensagem, setMensagem] = useState('');
+  const [erro, setErro] = useState('');
+
+  async function recarregar() {
+    setCarregando(true);
+    setErro('');
+    try {
+      setLinhas(await listarMotoristasFrota());
+    } catch (error) {
+      setLinhas([]);
+      setErro(error instanceof Error ? error.message : 'Falha ao carregar motoristas.');
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { recarregar(); }, []);
+
+  const coordenadores = useMemo(() => linhas
+    .filter((linha) => Boolean(linha.coordenador) && Boolean(linha.usuario_id))
+    .sort((a, b) => String(a.nome ?? '').localeCompare(String(b.nome ?? ''), 'pt-BR')), [linhas]);
+  const ajudantes = useMemo(() => linhas
+    .filter((linha) => Boolean(linha.ajudante) && Number(linha.id) !== Number(formulario.id))
+    .sort((a, b) => String(a.nome ?? '').localeCompare(String(b.nome ?? ''), 'pt-BR')), [linhas, formulario.id]);
+  const linhasFiltradas = useMemo(() => {
+    const termo = busca.trim().toLocaleLowerCase('pt-BR');
+    return linhas.filter((linha) => {
+      const correspondeBusca = !termo || [linha.codigo_decis, linha.nome, linha.cpf, linha.usuario_nome, linha.departamento_descricao, linha.coordenador_padrao_nome]
+        .some((valor) => String(valor ?? '').toLocaleLowerCase('pt-BR').includes(termo));
+      const correspondeCoordenador = !filtroCoordenador || Number(linha.coordenador_padrao_motorista_id) === Number(filtroCoordenador);
+      const correspondeAjudante = filtroAjudante === 'TODOS' || Boolean(linha.ajudante) === (filtroAjudante === 'SIM');
+      const correspondePrioridade = filtroPrioridade === 'TODOS' || Boolean(linha.prioriza_coordenador_padrao) === (filtroPrioridade === 'SIM');
+      const correspondeSituacao = filtroSituacao === 'TODOS' || Boolean(linha.ativo) === (filtroSituacao === 'ATIVOS');
+      return correspondeBusca && correspondeCoordenador && correspondeAjudante && correspondePrioridade && correspondeSituacao;
+    });
+  }, [linhas, busca, filtroCoordenador, filtroAjudante, filtroPrioridade, filtroSituacao]);
+  const totalPaginas = Math.max(1, Math.ceil(linhasFiltradas.length / porPagina));
+  const linhasPagina = linhasFiltradas.slice((pagina - 1) * porPagina, pagina * porPagina);
+
+  useEffect(() => { setPagina(1); }, [busca, filtroCoordenador, filtroAjudante, filtroPrioridade, filtroSituacao, porPagina]);
+  useEffect(() => { if (pagina > totalPaginas) setPagina(totalPaginas); }, [pagina, totalPaginas]);
+
+  function abrirNovo() {
+    setFormulario({ ...formularioInicial });
+    setErro('');
+    setEditorAberto(true);
+  }
+
+  function abrirEdicao(linha: RegistroGenerico) {
+    setFormulario({ ...formularioInicial, ...linha });
+    setErro('');
+    setEditorAberto(true);
+  }
+
+  async function salvar(evento: FormEvent) {
+    evento.preventDefault();
+    setSalvando(true);
+    setErro('');
+    setMensagem('');
+    try {
+      await salvarMotoristaFrota(formulario);
+      setEditorAberto(false);
+      setMensagem(formulario.id ? 'Motorista atualizado com sucesso.' : 'Motorista cadastrado com sucesso.');
+      await recarregar();
+    } catch (error) {
+      setErro(error instanceof Error ? error.message : 'Falha ao salvar motorista.');
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function excluir(linha: RegistroGenerico) {
+    if (!window.confirm(`Confirma excluir o motorista ${String(linha.nome ?? '')}?`)) return;
+    setErro('');
+    setMensagem('');
+    try {
+      await excluirMotoristaFrota(Number(linha.id));
+      setMensagem('Motorista excluido com sucesso.');
+      await recarregar();
+    } catch (error) {
+      setErro(error instanceof Error ? error.message : 'Falha ao excluir motorista.');
+    }
+  }
+
+  async function gerarUsuario(linha: RegistroGenerico) {
+    setErro('');
+    setMensagem('');
+    try {
+      const usuario = await gerarUsuarioMotoristaFrota(Number(linha.id));
+      setMensagem(`Usuario ${usuario.email} criado. Senha inicial: controls. No primeiro acesso sera solicitada a troca da senha.`);
+      await recarregar();
+    } catch (error) {
+      setErro(error instanceof Error ? error.message : 'Falha ao gerar usuario.');
+    }
+  }
+
+  const filtrosAtivos = Boolean(busca || filtroCoordenador || filtroAjudante !== 'TODOS' || filtroPrioridade !== 'TODOS' || filtroSituacao !== 'ATIVOS');
+  function limparFiltros() {
+    setBusca('');
+    setFiltroCoordenador('');
+    setFiltroAjudante('TODOS');
+    setFiltroPrioridade('TODOS');
+    setFiltroSituacao('ATIVOS');
+  }
+
+  return (
+    <section className="painelTabela frotaPainel motoristasFrotaTela">
+      <header>
+        <div>
+          <span>Modulo Frota</span>
+          <h2>Motoristas</h2>
+          <p>Consulte a equipe e configure vinculos operacionais, ajudantes e coordenadores.</p>
+        </div>
+        <div className="acoesTopoTabela">
+          <BotaoAtualizar carregando={carregando} aoAtualizar={recarregar} />
+          <button className="primary" type="button" onClick={abrirNovo}><Plus size={16} /> Novo motorista</button>
+        </div>
+      </header>
+
+      <div className="motoristasResumo">
+        <div><span>Total cadastrado</span><strong>{linhas.length}</strong></div>
+        <div><span>Ativos</span><strong>{linhas.filter((linha) => Boolean(linha.ativo)).length}</strong></div>
+        <div><span>Ajudantes</span><strong>{linhas.filter((linha) => Boolean(linha.ajudante)).length}</strong></div>
+        <div className="prioridade"><span>Priorizam coord. padrao</span><strong>{linhas.filter((linha) => Boolean(linha.prioriza_coordenador_padrao)).length}</strong></div>
+      </div>
+
+      <div className="motoristasFiltros">
+        <label className="motoristasBusca"><span>Buscar motorista</span><div><Search size={16} /><input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nome, CPF, codigo, usuario ou departamento" /></div></label>
+        <label><span>Coordenador padrao</span><select value={filtroCoordenador} onChange={(e) => setFiltroCoordenador(e.target.value)}><option value="">Todos</option>{coordenadores.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.nome)}</option>)}</select></label>
+        <label><span>Ajudante</span><select value={filtroAjudante} onChange={(e) => setFiltroAjudante(e.target.value)}><option value="TODOS">Todos</option><option value="SIM">Sim</option><option value="NAO">Nao</option></select></label>
+        <label><span>Prioriza coord. padrao</span><select value={filtroPrioridade} onChange={(e) => setFiltroPrioridade(e.target.value)}><option value="TODOS">Todos</option><option value="SIM">Sim</option><option value="NAO">Nao</option></select></label>
+        <label><span>Situacao</span><select value={filtroSituacao} onChange={(e) => setFiltroSituacao(e.target.value)}><option value="ATIVOS">Ativos</option><option value="INATIVOS">Inativos</option><option value="TODOS">Todos</option></select></label>
+        {filtrosAtivos && <button className="ghost limparFiltros" type="button" onClick={limparFiltros}><X size={14} /> Limpar</button>}
+      </div>
+
+      {mensagem && <div className="sucesso">{mensagem}</div>}
+      {erro && !editorAberto && <div className="alerta">{erro}</div>}
+      <div className="motoristasResultado"><span>{linhasFiltradas.length} motorista(s) encontrado(s)</span><label>Exibir <select value={porPagina} onChange={(e) => setPorPagina(Number(e.target.value))}><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option><option value={100}>100</option></select></label></div>
+
+      <div className="tabelaWrap motoristasTabelaWrap">
+        <table className="motoristasTabela">
+          <thead><tr><th>Codigo</th><th>Motorista</th><th>Departamento</th><th>Ajudante</th><th>Ajudante padrao</th><th>Coordenador padrao</th><th>Prioriza padrao</th><th>Coordenador</th><th>Ativo</th><th>Acoes</th></tr></thead>
+          <tbody>
+            {linhasPagina.map((linha) => <tr key={String(linha.id)} onDoubleClick={() => abrirEdicao(linha)}>
+              <td>{String(linha.codigo_decis ?? '-')}</td>
+              <td><div className="motoristaIdentidade"><strong>{String(linha.nome ?? '-')}</strong><span>{String(linha.cpf ?? 'CPF nao informado')}{linha.usuario_nome ? ` · ${String(linha.usuario_nome)}` : ''}</span></div></td>
+              <td>{String(linha.departamento_descricao ?? '-')}</td>
+              <td><IndicadorSimNao valor={linha.ajudante} /></td>
+              <td>{String(linha.ajudante_padrao_nome ?? '-')}</td>
+              <td>{String(linha.coordenador_padrao_nome ?? '-')}</td>
+              <td><IndicadorSimNao valor={linha.prioriza_coordenador_padrao} destaque /></td>
+              <td><IndicadorSimNao valor={linha.coordenador} /></td>
+              <td><IndicadorSimNao valor={linha.ativo} /></td>
+              <td><div className="acoesTabela motoristasAcoes"><button className="ghost" type="button" title="Editar motorista" onClick={() => abrirEdicao(linha)}><Pencil size={14} /> Editar</button>{!linha.usuario_id && <button className="ghost" type="button" onClick={() => gerarUsuario(linha)}>Gerar usuario</button>}<button className="ghost perigo" type="button" title="Excluir motorista" onClick={() => excluir(linha)}><Trash2 size={14} /></button></div></td>
+            </tr>)}
+            {linhasPagina.length === 0 && <tr><td colSpan={10} className="motoristasVazio">{carregando ? 'Carregando motoristas...' : 'Nenhum motorista encontrado com os filtros informados.'}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {totalPaginas > 1 && <div className="motoristasPaginacao"><button className="ghost" type="button" disabled={pagina === 1} onClick={() => setPagina((valor) => Math.max(1, valor - 1))}>Anterior</button><span>Pagina {pagina} de {totalPaginas}</span><button className="ghost" type="button" disabled={pagina === totalPaginas} onClick={() => setPagina((valor) => Math.min(totalPaginas, valor + 1))}>Proxima</button></div>}
+
+      {editorAberto && <div className="frotaModalOverlay" role="dialog" aria-modal="true" aria-label={formulario.id ? 'Editar motorista' : 'Novo motorista'}>
+        <div className="frotaModalFundo" onClick={() => !salvando && setEditorAberto(false)} />
+        <form className="frotaModalDetalhe motoristaModal" onSubmit={salvar}>
+          <div className="frotaModalDetalheHeader"><div><span>Cadastro de motorista</span><h3>{formulario.id ? `Editar ${String(formulario.nome ?? '')}` : 'Novo motorista'}</h3><p>Preencha os dados e vinculos usados nos apontamentos e validacoes.</p></div><button className="ghost" type="button" onClick={() => setEditorAberto(false)} disabled={salvando}><X size={18} /></button></div>
+          <div className="motoristaModalConteudo">
+            {erro && <div className="alerta motoristaAlerta">{erro}</div>}
+            <fieldset><legend>Identificacao</legend><div className="motoristaGradeFormulario">
+              <label><span>Codigo Decis</span><input value={String(formulario.codigo_decis ?? '')} onChange={(e) => setFormulario({ ...formulario, codigo_decis: e.target.value })} /></label>
+              <label className="campoAmplo"><span>Nome *</span><input required value={String(formulario.nome ?? '')} onChange={(e) => setFormulario({ ...formulario, nome: e.target.value })} /></label>
+              <label><span>CPF</span><input value={String(formulario.cpf ?? '')} onChange={(e) => setFormulario({ ...formulario, cpf: e.target.value })} /></label>
+              <label><span>Usuario vinculado</span><select value={String(formulario.usuario_id ?? '')} onChange={(e) => setFormulario({ ...formulario, usuario_id: e.target.value ? Number(e.target.value) : null })}><option value="">Sem usuario vinculado</option>{usuarios.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.nome ?? item.email)}</option>)}</select></label>
+              <label><span>Departamento</span><select value={String(formulario.departamento_id ?? '')} onChange={(e) => setFormulario({ ...formulario, departamento_id: e.target.value ? Number(e.target.value) : null })}><option value="">Sem departamento</option>{departamentos.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.descricao)}</option>)}</select></label>
+              <label><span>E-mail</span><input type="email" value={String(formulario.email ?? '')} onChange={(e) => setFormulario({ ...formulario, email: e.target.value })} /></label>
+              <label><span>E-mail para notificacoes</span><input type="email" value={String(formulario.email_notificacao ?? '')} onChange={(e) => setFormulario({ ...formulario, email_notificacao: e.target.value })} /></label>
+            </div></fieldset>
+            <fieldset><legend>Vinculos operacionais</legend><div className="motoristaGradeFormulario">
+              <label className="motoristaOpcao"><input type="checkbox" checked={Boolean(formulario.ajudante)} onChange={(e) => setFormulario({ ...formulario, ajudante: e.target.checked })} /><span><strong>Atua como ajudante</strong><small>Disponibiliza este motorista nas selecoes de ajudante.</small></span></label>
+              <label><span>Ajudante padrao</span><select value={String(formulario.ajudante_padrao_motorista_id ?? '')} onChange={(e) => setFormulario({ ...formulario, ajudante_padrao_motorista_id: e.target.value ? Number(e.target.value) : null })}><option value="">Nenhum</option>{ajudantes.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.nome)}</option>)}</select></label>
+              <label><span>Coordenador padrao</span><select value={String(formulario.coordenador_padrao_motorista_id ?? '')} onChange={(e) => setFormulario({ ...formulario, coordenador_padrao_motorista_id: e.target.value ? Number(e.target.value) : null })}><option value="">Nenhum</option>{coordenadores.filter((item) => Number(item.id) !== Number(formulario.id)).map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.nome)}</option>)}</select></label>
+              <label className="motoristaOpcao motoristaOpcaoDestaque"><input type="checkbox" checked={Boolean(formulario.prioriza_coordenador_padrao)} onChange={(e) => setFormulario({ ...formulario, prioriza_coordenador_padrao: e.target.checked })} /><span><strong>Prioriza Coordenador Padrao</strong><small>Na validacao, usa primeiro o coordenador padrao deste motorista. Desmarcado, prioriza o coordenador do pedido.</small></span></label>
+            </div></fieldset>
+            <fieldset><legend>Funcoes e situacao</legend><div className="motoristaGradeFormulario">
+              <label className="motoristaOpcao"><input type="checkbox" checked={Boolean(formulario.coordenador)} onChange={(e) => setFormulario({ ...formulario, coordenador: e.target.checked })} /><span><strong>Coordenador</strong><small>Permite vincular este cadastro como coordenador padrao.</small></span></label>
+              {Boolean(formulario.coordenador) && <label><span>Codigo coordenador Decis</span><input value={String(formulario.codigo_coordenador_decis ?? '')} onChange={(e) => setFormulario({ ...formulario, codigo_coordenador_decis: e.target.value })} /></label>}
+              <label className="motoristaOpcao"><input type="checkbox" checked={Boolean(formulario.vendedor)} onChange={(e) => setFormulario({ ...formulario, vendedor: e.target.checked })} /><span><strong>Vendedor</strong><small>Identifica o motorista tambem como vendedor.</small></span></label>
+              <label className="motoristaOpcao"><input type="checkbox" checked={Boolean(formulario.ativo)} onChange={(e) => setFormulario({ ...formulario, ativo: e.target.checked })} /><span><strong>Cadastro ativo</strong><small>Cadastros inativos ficam indisponiveis para novos lancamentos.</small></span></label>
+            </div></fieldset>
+          </div>
+          <div className="motoristaModalRodape"><button className="ghost" type="button" onClick={() => setEditorAberto(false)} disabled={salvando}>Cancelar</button><button className="primary" disabled={salvando}>{salvando ? 'Salvando...' : 'Salvar motorista'}</button></div>
+        </form>
+      </div>}
+    </section>
+  );
+}
+
 export function ModuloFrota({ tela }: { tela: TelaFrota }) {
   const [departamentos, setDepartamentos] = useState<RegistroGenerico[]>([]);
   const [motoristas, setMotoristas] = useState<RegistroGenerico[]>([]);
@@ -2995,7 +3250,7 @@ export function ModuloFrota({ tela }: { tela: TelaFrota }) {
   if (tela === 'frotaKmValidacao') return <ValidacaoKmFrota />;
   if (tela === 'frotaConfiguracoes') return <ConfiguracoesFrota />;
   if (tela === 'frotaDepartamentos') return <TabelaFrota titulo="Departamentos" subtitulo="Departamentos vinculados a empresa ativa pelo codigo da empresa." carregar={listarDepartamentosFrota} colunas={['codigo_decis', 'descricao', 'filial_decis', 'codigo_origem_decis', 'codigo_empresa', 'ativo']} salvar={salvarDepartamentoFrota} excluir={excluirDepartamentoFrota} campos={[{ nome: 'codigo_decis', rotulo: 'Codigo Decis' }, { nome: 'descricao', rotulo: 'Descricao' }, { nome: 'filial_decis', rotulo: 'Filial Decis' }, { nome: 'codigo_origem_decis', rotulo: 'Codigo Origem Decis' }, { nome: 'ativo', rotulo: 'Ativo', tipo: 'checkbox' }]} />;
-  if (tela === 'frotaMotoristas') return <TabelaFrota titulo="Motoristas" subtitulo="Motoristas, mecanicos, ajudantes e coordenadores usados nos apontamentos de KM." carregar={listarMotoristasFrota} colunas={['codigo_decis', 'nome', 'usuario_nome', 'departamento_descricao', 'ajudante', 'ajudante_padrao_nome', 'coordenador_padrao_nome', 'coordenador', 'codigo_coordenador_decis', 'ativo']} salvar={salvarMotoristaFrota} excluir={excluirMotoristaFrota} campos={[{ nome: 'codigo_decis', rotulo: 'Codigo Decis' }, { nome: 'nome', rotulo: 'Nome' }, { nome: 'usuario_id', rotulo: 'Usuario vinculado', tipo: 'select', opcoes: usuarios, textoOpcao: 'nome' }, { nome: 'departamento_id', rotulo: 'Departamento', tipo: 'select', opcoes: departamentos, textoOpcao: 'descricao' }, { nome: 'ajudante', rotulo: 'Ajudante', tipo: 'checkbox', valorPadrao: false }, { nome: 'ajudante_padrao_motorista_id', rotulo: 'Ajudante padrao', tipo: 'select', opcoes: motoristas, textoOpcao: 'nome' }, { nome: 'coordenador_padrao_motorista_id', rotulo: 'Coordenador padrao', tipo: 'select', opcoes: motoristas.filter((motorista) => Boolean(motorista.coordenador) && Boolean(motorista.usuario_id)), textoOpcao: 'nome' }, { nome: 'coordenador', rotulo: 'Coordenador', tipo: 'checkbox', valorPadrao: false }, { nome: 'codigo_coordenador_decis', rotulo: 'Codigo Coordenador Decis' }, { nome: 'ativo', rotulo: 'Ativo', tipo: 'checkbox' }]} acoesExtras={(linha, recarregar, definirMensagem, definirErro) => !linha.usuario_id ? <button className="ghost" onClick={async () => { try { definirErro(''); const usuario = await gerarUsuarioMotoristaFrota(Number(linha.id)); definirMensagem(`Usuario ${usuario.email} criado. Senha inicial: controls. No primeiro acesso sera solicitada a troca da senha.`); await recarregar(); } catch (error) { definirErro(error instanceof Error ? error.message : 'Falha ao gerar usuario.'); } }}>Gerar usuario</button> : null} />;
+  if (tela === 'frotaMotoristas') return <CadastroMotoristasFrota departamentos={departamentos} usuarios={usuarios} />;
   if (tela === 'frotaPedidosVenda') return <TabelaFrota titulo="Pedidos de Venda" subtitulo="Pedidos integrados do Decis usados como obra/base do apontamento de KM." carregar={listarPedidosVendaFrota} colunas={['filial_decis', 'pedido', 'departamento_codigo_decis', 'departamento_nome', 'data_pedido', 'cliente_codigo_decis', 'cliente_nome', 'valor', 'codigo_coordenador_decis', 'coordenador_nome', 'pedido_sequencial', 'ativo']} salvar={salvarPedidoVendaFrota} excluir={excluirPedidoVendaFrota} campos={[{ nome: 'filial_decis', rotulo: 'Filial' }, { nome: 'pedido', rotulo: 'Pedido' }, { nome: 'departamento_codigo_decis', rotulo: 'Codigo Departamento Decis' }, { nome: 'departamento_nome', rotulo: 'Nome Departamento' }, { nome: 'data_pedido', rotulo: 'Data', tipo: 'date' }, { nome: 'cliente_codigo_decis', rotulo: 'Codigo Cliente Decis' }, { nome: 'cliente_nome', rotulo: 'Nome Cliente / Obra' }, { nome: 'valor', rotulo: 'Valor', tipo: 'number' }, { nome: 'codigo_coordenador_decis', rotulo: 'Codigo Coordenador Decis' }, { nome: 'coordenador_nome', rotulo: 'Nome Coordenador' }, { nome: 'pedido_sequencial', rotulo: 'Pedido Sequencial' }, { nome: 'ativo', rotulo: 'Ativo', tipo: 'checkbox' }]} />;
   if (tela === 'frotaVeiculos') return <TabelaFrota titulo="Veiculos" subtitulo="Placa unica, departamento, motorista e odometro protegido por regra de banco." carregar={listarVeiculosFrota} colunas={['codigo_decis', 'placa', 'modelo', 'departamento_descricao', 'motorista_nome', 'odometro_atual', 'ativo']} salvar={salvarVeiculoFrota} excluir={excluirVeiculoFrota} campos={[{ nome: 'codigo_decis', rotulo: 'Codigo Decis' }, { nome: 'placa', rotulo: 'Placa' }, { nome: 'modelo', rotulo: 'Modelo' }, { nome: 'departamento_id', rotulo: 'Departamento', tipo: 'select', opcoes: departamentos, textoOpcao: 'descricao' }, { nome: 'motorista_id', rotulo: 'Motorista', tipo: 'select', opcoes: motoristas, textoOpcao: 'nome' }, { nome: 'odometro_atual', rotulo: 'Odometro atual', tipo: 'number' }, { nome: 'ativo', rotulo: 'Ativo', tipo: 'checkbox' }]} />;
   if (tela === 'frotaTiposDespesas') return <TabelaFrota titulo="Tipos de Despesas" subtitulo="Tipos internos usados na classificacao das despesas importadas." carregar={listarTiposDespesasFrota} colunas={['codigo_decis', 'descricao', 'natureza_credito_decis', 'conf_custo_decis', 'ativo']} salvar={salvarTipoDespesaFrota} excluir={excluirTipoDespesaFrota} campos={[{ nome: 'codigo_decis', rotulo: 'Codigo Decis' }, { nome: 'descricao', rotulo: 'Descricao' }, { nome: 'natureza_credito_decis', rotulo: 'Natureza de credito Decis', valorPadrao: '2' }, { nome: 'conf_custo_decis', rotulo: 'Conf Custo Decis' }, { nome: 'ativo', rotulo: 'Ativo', tipo: 'checkbox' }]} />;

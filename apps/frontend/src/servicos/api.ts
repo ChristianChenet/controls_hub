@@ -1,5 +1,9 @@
 const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 
+export function requisitarWms<T = RegistroGenerico[]>(recurso: string, dados?: unknown) {
+  return requisitar<T>(`/api/logistica/wms/${recurso}`, dados === undefined ? undefined : { method: 'POST', body: JSON.stringify(dados) });
+}
+
 export type UsuarioLogado = {
   id: number;
   nome: string;
@@ -68,6 +72,26 @@ async function requisitar<T>(caminho: string, opcoes?: RequestInit): Promise<T> 
     throw new Error(payload?.erro?.mensagem ?? payload?.message ?? `Erro HTTP ${resposta.status} ao chamar ${caminho}.`);
   }
 
+  return payload?.dados ?? payload;
+}
+
+async function requisitarPortalTransportadora<T>(caminho: string, opcoes?: RequestInit): Promise<T> {
+  const token = localStorage.getItem('controlSHubTransportadoraToken');
+  const resposta = await fetch(`${API_BASE}${caminho}`, {
+    ...opcoes,
+    headers: {
+      ...(opcoes?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(opcoes?.headers ?? {})
+    }
+  });
+  const texto = await resposta.text();
+  const payload = texto ? (() => {
+    try { return JSON.parse(texto); } catch { return { sucesso: false, erro: { mensagem: texto } }; }
+  })() : null;
+  if (!resposta.ok || payload?.sucesso === false) {
+    throw new Error(payload?.erro?.mensagem ?? `Erro HTTP ${resposta.status}.`);
+  }
   return payload?.dados ?? payload;
 }
 
@@ -140,6 +164,10 @@ export async function buscarIndicadoresCotacao(filtros?: Record<string, string |
   return requisitar<Record<string, any>>(`/api/cotacao-frete/dashboard${montarQuery(filtros)}`);
 }
 
+export async function buscarFiltrosDashboardCotacao() {
+  return requisitar<{ ufs: string[]; departamentos: string[] }>('/api/cotacao-frete/dashboard/filtros');
+}
+
 export async function listarEmpresas() {
   return requisitar<RegistroGenerico[]>('/api/admin/empresas');
 }
@@ -198,6 +226,36 @@ export async function salvarTransportadora(dados: RegistroGenerico) {
 
 export async function excluirTransportadora(id: number) {
   return requisitar<RegistroGenerico>(`/api/cotacao-frete/transportadoras/${id}`, { method: 'DELETE' });
+}
+
+export async function gerarAcessoPortalTransportadora(id: number) {
+  return requisitar<RegistroGenerico>(`/api/cotacao-frete/transportadoras/${id}/gerar-acesso-portal`, {
+    method: 'POST',
+    body: JSON.stringify({})
+  });
+}
+
+export async function listarPendenciasPortalTransportadoraInterno(id: number) {
+  return requisitar<RegistroGenerico[]>(`/api/cotacao-frete/transportadoras/${id}/portal-pendencias`);
+}
+
+export async function entrarPortalTransportadora(email: string, senha: string) {
+  return requisitarPortalTransportadora<{ token: string; transportadora: RegistroGenerico }>('/api/portal-transportadora/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, senha })
+  });
+}
+
+export async function buscarIdentidadePortalTransportadora() {
+  return requisitarPortalTransportadora<RegistroGenerico>('/api/portal-transportadora/identidade');
+}
+
+export async function obterSessaoPortalTransportadora() {
+  return requisitarPortalTransportadora<{ transportadora: RegistroGenerico }>('/api/portal-transportadora/sessao');
+}
+
+export async function listarCotacoesPortalTransportadora() {
+  return requisitarPortalTransportadora<RegistroGenerico[]>('/api/portal-transportadora/cotacoes');
 }
 
 function codificarChaveCotacao(id: string | number) {
@@ -668,7 +726,16 @@ export async function obterMatrizComparacaoProdutoPim(produtoId: number) {
   return requisitar<{ produto: RegistroGenerico; fontes: RegistroGenerico[]; atributos: RegistroGenerico[]; consolidado?: RegistroGenerico }>(`/api/cadastro-produto-central/comparacao-matriz/${produtoId}`);
 }
 
-export async function salvarConsolidadoComparacaoPim(produtoId: number, dados: { codigo: string; valor: string }) {
+export const listarEstadosRevisaoPim = () => requisitar<RegistroGenerico[]>('/api/cadastro-produto-central/revisoes/estados');
+export const prepararRevisaoPim = (id: number) => requisitar<RegistroGenerico>(`/api/cadastro-produto-central/revisoes/${id}/preparar`);
+export const buscarFontesOficiaisPim=(id:number)=>requisitar<RegistroGenerico>(`/api/cadastro-produto-central/fontes-oficiais/${id}/buscar`,{method:'POST'});
+export const historicoRevisaoPim = (id: number, revisao?: number, antes?: number) => requisitar<RegistroGenerico>(`/api/cadastro-produto-central/revisoes/${id}/historico?${new URLSearchParams({...(revisao?{revisao_id:String(revisao)}:{}),...(antes?{antes_id:String(antes)}:{})})}`);
+export const confirmarRevisaoPim = (id: number,dados: RegistroGenerico) => requisitar<RegistroGenerico>(`/api/cadastro-produto-central/revisoes/${id}/confirmar`,{method:'POST',body:JSON.stringify(dados)});
+export const reabrirRevisaoPim = (id: number,dados: RegistroGenerico) => requisitar<RegistroGenerico>(`/api/cadastro-produto-central/revisoes/${id}/reabrir`,{method:'POST',body:JSON.stringify(dados)});
+export const listarAprovacaoCadastroPim = () => requisitar<RegistroGenerico[]>('/api/cadastro-produto-central/aprovacao-cadastro');
+export const moverAprovacaoCadastroPim = (id: number,dados: RegistroGenerico) => requisitar<RegistroGenerico>(`/api/cadastro-produto-central/aprovacao-cadastro/${id}${dados.etapa==='NAO_APROVADO'?'/nao-autorizar':''}`,{method:'POST',body:JSON.stringify(dados)});
+
+export async function salvarConsolidadoComparacaoPim(produtoId: number, dados: { codigo: string; valor?: string; validado?: boolean; priorizar_erp?: boolean; fonte_prioritaria_id?:number|null }) {
   return requisitar<RegistroGenerico>(`/api/cadastro-produto-central/comparacao-consolidado/${produtoId}`, {
     method: 'POST',
     body: JSON.stringify(dados)
@@ -928,6 +995,60 @@ export async function listarTemplatesBi() {
   return requisitar<RegistroGenerico[]>('/api/business-intelligence/templates');
 }
 
+export async function listarDepartamentosBi() {
+  return requisitar<RegistroGenerico[]>('/api/business-intelligence/departamentos');
+}
+
+export async function salvarDepartamentoBi(dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>('/api/business-intelligence/departamentos', { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function excluirDepartamentoBi(id: number) {
+  return requisitar<RegistroGenerico>(`/api/business-intelligence/departamentos/${id}`, { method: 'DELETE' });
+}
+
+export async function listarMotoristasBi() {
+  return requisitar<RegistroGenerico[]>('/api/business-intelligence/motoristas');
+}
+
+export async function listarUsuariosVinculoBi() {
+  return requisitar<RegistroGenerico[]>('/api/business-intelligence/usuarios-vinculo');
+}
+
+export async function salvarMotoristaBi(dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>('/api/business-intelligence/motoristas', { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function excluirMotoristaBi(id: number) {
+  return requisitar<RegistroGenerico>(`/api/business-intelligence/motoristas/${id}`, { method: 'DELETE' });
+}
+
+export async function gerarUsuarioMotoristaPessoaBi(id: number, perfil_id: number) {
+  return requisitar<RegistroGenerico>(`/api/business-intelligence/motoristas/${id}/gerar-usuario`, {
+    method: 'POST',
+    body: JSON.stringify({ perfil_id })
+  });
+}
+
+export async function listarOpcoesFiltrosFinanceiroReceberBi() {
+  return requisitar<{ departamentos: RegistroGenerico[]; motoristas: RegistroGenerico[] }>('/api/business-intelligence/financeiro/receber/opcoes-filtros');
+}
+
+export async function listarFinanceiroReceberBi(filtros?: RegistroGenerico) {
+  return requisitar<RegistroGenerico>(`/api/business-intelligence/financeiro/receber${montarQuery(filtros)}`);
+}
+
+export async function listarVendedoresReceberSemEmailBi() {
+  return requisitar<RegistroGenerico[]>('/api/business-intelligence/financeiro/receber/vendedores-sem-email');
+}
+
+export async function atualizarEmailNotificacaoVendedorBi(id: number, email_notificacao: string) {
+  return requisitar<RegistroGenerico>(`/api/business-intelligence/financeiro/receber/vendedores/${id}/email-notificacao`, {
+    method: 'POST',
+    body: JSON.stringify({ email_notificacao })
+  });
+}
+
 export async function buscarDashboardFrota(filtros?: RegistroGenerico) {
   return requisitar<RegistroGenerico>(`/api/frota/dashboard${montarQuery(filtros)}`);
 }
@@ -1082,6 +1203,198 @@ export async function salvarConfiguracoesFrota(dados: RegistroGenerico) {
   return requisitar<RegistroGenerico>('/api/frota/configuracoes', { method: 'POST', body: JSON.stringify(dados) });
 }
 
+export async function listarNotasLogistica(filtros?: RegistroGenerico) {
+  return requisitar<RegistroGenerico[]>(`/api/logistica/notas${montarQuery(filtros)}`);
+}
+
+export async function listarProdutosNotaLogistica(id: number) {
+  return requisitar<{ nota: RegistroGenerico; itens: RegistroGenerico[] }>(`/api/logistica/notas/${id}/produtos`);
+}
+
+export async function listarMdfesLogistica(filtros?: RegistroGenerico) {
+  return requisitar<RegistroGenerico[]>(`/api/logistica/mdfes${montarQuery(filtros)}`);
+}
+
+export async function obterMdfeLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/mdfes/${id}`);
+}
+
+export async function listarEventosMdfeLogistica(id: number) {
+  return requisitar<RegistroGenerico[]>(`/api/logistica/mdfes/${id}/eventos`);
+}
+
+export async function sincronizarEventosMdfeLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/mdfes/${id}/sincronizar-eventos`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function listarNotasComCargaMdfeLogistica(filtros?: RegistroGenerico) {
+  return requisitar<RegistroGenerico[]>(`/api/logistica/notas-com-carga-mdfe${montarQuery(filtros)}`);
+}
+
+export async function listarSolicitacoesMdfeParaEncerrarLogistica() {
+  return requisitar<RegistroGenerico[]>('/api/logistica/solicitacoes-mdfe/para-encerrar');
+}
+
+export async function listarPercursosLogistica() {
+  return requisitar<RegistroGenerico[]>('/api/logistica/percursos');
+}
+
+export async function listarConfiguracoesLogistica() {
+  return requisitar<RegistroGenerico>('/api/logistica/configuracoes');
+}
+
+export async function salvarConfiguracoesLogistica(dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>('/api/logistica/configuracoes', { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function salvarPercursoLogistica(dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>('/api/logistica/percursos', { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function excluirPercursoLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/percursos/${id}`, { method: 'DELETE' });
+}
+
+export async function listarCargasLogistica(filtros?: RegistroGenerico) {
+  return requisitar<RegistroGenerico[]>(`/api/logistica/cargas${montarQuery(filtros)}`);
+}
+
+export async function salvarCargaLogistica(dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>('/api/logistica/cargas', { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function excluirCargaLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/cargas/${id}`, { method: 'DELETE' });
+}
+
+export async function obterCargaLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/cargas/${id}`);
+}
+
+export async function adicionarNotaCargaLogistica(id: number, dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>(`/api/logistica/cargas/${id}/notas`, { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function removerNotaCargaLogistica(cargaId: number, notaId: number, dados: RegistroGenerico = {}) {
+  return requisitar<RegistroGenerico>(`/api/logistica/cargas/${cargaId}/notas/${notaId}`, { method: 'DELETE', body: JSON.stringify(dados) });
+}
+
+export async function prepararGeracaoMdfeLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/cargas/${id}/preparar-mdfe`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function gerarMdfeLogistica(id: number, dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>(`/api/logistica/cargas/${id}/gerar-mdfe`, { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function transmitirMdfeLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/solicitacoes-mdfe/${id}/transmitir`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function removerNotaSolicitacaoMdfeLogistica(id: number, notaId: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/solicitacoes-mdfe/${id}/notas/${notaId}`, { method: 'DELETE' });
+}
+
+export async function registrarAutorizacaoMdfeLogistica(id: number, dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>(`/api/logistica/solicitacoes-mdfe/${id}/registrar-autorizacao`, { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function cancelarSolicitacaoMdfeLogistica(id: number, motivo: string) {
+  return requisitar<RegistroGenerico>(`/api/logistica/solicitacoes-mdfe/${id}/cancelar`, { method: 'POST', body: JSON.stringify({ motivo }) });
+}
+
+export async function encerrarSolicitacaoMdfeLogistica(id: number, motivo: string) {
+  return requisitar<RegistroGenerico>(`/api/logistica/solicitacoes-mdfe/${id}/encerrar`, { method: 'POST', body: JSON.stringify({ motivo }) });
+}
+
+export async function listarEventosSolicitacaoMdfeLogistica(id: number) {
+  return requisitar<RegistroGenerico[]>(`/api/logistica/solicitacoes-mdfe/${id}/eventos`);
+}
+
+export async function sincronizarEventosSolicitacaoMdfeLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/solicitacoes-mdfe/${id}/sincronizar-eventos`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function obterDamdfeHtmlLogistica(id: number) {
+  const token = localStorage.getItem('controlSHubToken');
+  const resposta = await fetch(`${API_BASE}/api/logistica/solicitacoes-mdfe/${id}/damdfe`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {}
+  });
+  const textoResposta = await resposta.text();
+  if (!resposta.ok) {
+    try {
+      const payload = JSON.parse(textoResposta);
+      throw new Error(payload?.erro?.mensagem ?? 'Falha ao gerar DAMDFE.');
+    } catch (error) {
+      if (error instanceof Error && error.message !== 'Unexpected end of JSON input') throw error;
+      throw new Error(textoResposta || 'Falha ao gerar DAMDFE.');
+    }
+  }
+  return textoResposta;
+}
+
+export function urlDamdfeLogistica(id: number) {
+  return `${API_BASE}/api/logistica/solicitacoes-mdfe/${id}/damdfe`;
+}
+
+export async function listarEdisTransportadoraLogistica(filtros?: RegistroGenerico) {
+  return requisitar<RegistroGenerico[]>(`/api/logistica/edis-transportadora${montarQuery(filtros)}`);
+}
+
+export async function obterEdiTransportadoraLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/edis-transportadora/${id}`);
+}
+
+export async function gerarEdisTransportadoraLogistica(dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>('/api/logistica/edis-transportadora/gerar', { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function adicionarNotaEdiTransportadoraLogistica(id: number, dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>(`/api/logistica/edis-transportadora/${id}/notas`, { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function removerNotaEdiTransportadoraLogistica(id: number, notaId: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/edis-transportadora/${id}/notas/${notaId}`, { method: 'DELETE' });
+}
+
+export async function trocarTransportadoraNotasEdiLogistica(id: number, dados: RegistroGenerico) {
+  return requisitar<RegistroGenerico>(`/api/logistica/edis-transportadora/${id}/trocar-transportadora`, { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function excluirEdiTransportadoraLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/edis-transportadora/${id}`, { method: 'DELETE' });
+}
+
+export async function obterEdiTransportadoraHtmlLogistica(id: number) {
+  const token = localStorage.getItem('controlSHubToken');
+  const resposta = await fetch(`${API_BASE}/api/logistica/edis-transportadora/${id}/impressao`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {}
+  });
+  const textoResposta = await resposta.text();
+  if (!resposta.ok) {
+    try {
+      const payload = JSON.parse(textoResposta);
+      throw new Error(payload?.erro?.mensagem ?? 'Falha ao gerar impressao do EDI.');
+    } catch (error) {
+      if (error instanceof Error && error.message !== 'Unexpected end of JSON input') throw error;
+      throw new Error(textoResposta || 'Falha ao gerar impressao do EDI.');
+    }
+  }
+  return textoResposta;
+}
+
+export async function finalizarCargaLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/cargas/${id}/finalizar`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function reabrirCargaLogistica(id: number, motivo: string) {
+  return requisitar<RegistroGenerico>(`/api/logistica/cargas/${id}/reabrir`, { method: 'POST', body: JSON.stringify({ motivo }) });
+}
+
+export async function obterRomaneioLogistica(id: number) {
+  return requisitar<RegistroGenerico>(`/api/logistica/cargas/${id}/romaneio`);
+}
+
 export async function obterContextoKmFrota() {
   return requisitar<RegistroGenerico>('/api/frota/km/contexto');
 }
@@ -1120,4 +1433,37 @@ export async function validarApontamentosKmFrota(ids: number[], validado = true)
 
 export async function cancelarApontamentosKmFrota(ids: number[], motivo_id: number, observacao?: string) {
   return requisitar<RegistroGenerico>('/api/frota/km/cancelar-lote', { method: 'POST', body: JSON.stringify({ ids, motivo_id, observacao }) });
+}
+
+export async function listarIntegracaoAmazon(status: string, busca: string, pagina: number) {
+  return requisitar<RegistroGenerico>('/api/dashboard/amazon?' + new URLSearchParams({ status, busca, pagina: String(pagina) }));
+}
+
+export async function detalharIntegracaoAmazon(id: string) {
+  return requisitar<RegistroGenerico>('/api/dashboard/amazon/' + encodeURIComponent(id));
+}
+
+export async function lerConfiguracaoIntegracaoAmazon() {
+  return requisitar<RegistroGenerico>('/api/dashboard/amazon/configuracao');
+}
+
+export async function salvarConfiguracaoIntegracaoAmazon(dados: Record<string, unknown>) {
+  return requisitar<RegistroGenerico>('/api/dashboard/amazon/configuracao', { method: 'POST', body: JSON.stringify(dados) });
+}
+
+export async function testarConfiguracaoIntegracaoAmazon() {
+  return requisitar<RegistroGenerico>('/api/dashboard/amazon/configuracao/testar',{method:'POST',body:'{}'});
+}
+
+export async function listarIntegracaoMarketplace(canal: string, status: string, busca: string, pagina: number) {
+  return requisitar<RegistroGenerico>('/api/dashboard/marketplace?' + new URLSearchParams({canal,status,busca,pagina:String(pagina)}));
+}
+export async function detalharIntegracaoMarketplace(chave: string) {
+  const [canal,id]=chave.split(':');
+  if(!['AMAZON','MERCADO_LIVRE'].includes(canal)||!/^\d+$/.test(id??''))throw new Error('Registro inválido');
+  return requisitar<RegistroGenerico>('/api/dashboard/marketplace/'+encodeURIComponent(canal)+'/'+encodeURIComponent(id));
+}
+
+export async function obterEdiTransportadoraPdfLogistica(id:number){
+  return requisitar<{pdf_base64:string;nome_arquivo:string}>(`/api/logistica/edis-transportadora/${id}/pdf`);
 }

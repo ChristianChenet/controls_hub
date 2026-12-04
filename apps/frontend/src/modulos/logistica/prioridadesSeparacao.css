@@ -1,0 +1,13 @@
+.prioridadesSeparacao .apPainel{display:grid;gap:14px}
+.prioridadesSeparacao label,.prioridadePedidoFormulario label{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:13px;font-weight:650;color:#24495c}
+.prioridadesSeparacao input,.prioridadesSeparacao select,.prioridadesSeparacao textarea,.prioridadePedidoFormulario select,.prioridadePedidoFormulario textarea{box-sizing:border-box;width:100%;min-width:0;border:1px solid #c3d7df;border-radius:8px;padding:10px 12px;font:inherit;font-weight:400;color:#24495c;background:#fff;min-height:40px}
+.prioridadesSeparacao input[type=color]{padding:6px;height:40px}
+.prioridadesSeparacao label.prioridadeAtiva{flex-direction:row;align-items:center;align-self:end;min-height:40px}
+.prioridadesSeparacao input[type=checkbox]{width:17px;min-height:17px;height:17px;accent-color:#11836e}
+.prioridadesSeparacao textarea,.prioridadePedidoFormulario textarea{min-height:84px;resize:vertical}
+.prioridadePedidoFormulario{display:grid;gap:16px}
+.prioridadePedidoFormulario footer{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.prioridadePedidoFormulario details{font-size:12px;color:#547384}
+.prioridadesSeparacao>button{margin-top:14px}
+@media(max-width:600px){.prioridadesSeparacao .apPainel{padding:16px}.prioridadePedidoFormulario footer button{flex:1}}
+.prioridadesSeparacao .apPainel>span{justify-self:start}

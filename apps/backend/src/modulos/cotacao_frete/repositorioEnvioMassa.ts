@@ -488,7 +488,18 @@ export async function prepararEnvioMassa(empresaId: number, cotacoesIds: Array<s
       t.solicita_numero_cotacao,
       t.recebe_prazo_solicitado,
       t.apresenta_lista_produtos,
+      t.possui_deducao_redespacho,
+      t.valor_deducao_redespacho,
       cft.valor_frete,
+      ROUND(CASE WHEN t.possui_deducao_redespacho
+        THEN COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0)
+        ELSE 0 END, 2) AS valor_redespacho,
+      GREATEST(
+        COALESCE(cft.valor_frete, 0) - ROUND(CASE WHEN t.possui_deducao_redespacho
+          THEN COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0)
+          ELSE 0 END, 2),
+        0
+      ) AS valor_referencia_envio,
       cft.ranking_frete,
       RANK() OVER (
         PARTITION BY c.empresa_id, c.tipo_documento, c.numero_documento, c.codigo_chave

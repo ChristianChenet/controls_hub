@@ -1,0 +1,35 @@
+.wmsCameraConfiguracao {
+  padding: 14px;
+  margin: 14px 0;
+  border: 1px solid #cbdde6;
+  border-radius: 10px;
+  background: #f5f9fc;
+  overflow-wrap: anywhere;
+}
+
+.wmsCameraConfiguracao summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #21485d;
+}
+
+.wmsCameraConfiguracao li {
+  margin-block: 10px;
+  line-height: 1.6;
+}
+
+.wmsCameraConfiguracao label {
+  display: grid;
+  gap: 8px;
+}
+
+.wmsCameraConfiguracao input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid #bcd4df;
+  border-radius: 8px;
+  padding: 8px;
+  box-sizing: border-box;
+  font: inherit;
+}

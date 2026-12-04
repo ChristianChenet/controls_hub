@@ -1,7 +1,13 @@
-﻿import { BadgeCheck, Building2, Boxes, ChevronLeft, Database, Download, ExternalLink, FileUp, Globe2, ListChecks, Maximize2, Minimize2, PackageSearch, Printer, RefreshCw, Settings, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { BadgeCheck, Building2, Boxes, ChevronLeft, Database, Download, ExternalLink, FileUp, Globe2, ListChecks, Maximize2, Minimize2, PackageSearch, Printer, RefreshCw, Settings, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {buscarFontesOficiaisPim} from '../../servicos/api';
+import {MiniaturaMaterialPim,ModalMaterialPim} from './MaterialProduto';
+import { Check, Image as ImageIcon, Search } from 'lucide-react';
+import { DocumentacaoRevisaoCadastro, ModalRevisaoCadastro, podeRevisarCadastro, dataRevisao, useDialogCadastro } from './RevisaoCadastro';
 import type { FormEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import * as XLSX from 'xlsx';
+import './enriquecimento-expandido.css';
 import {
   alterarStatusProdutoPim,
   buscarDashboardPim,
@@ -36,6 +42,7 @@ import {
   obterMatrizComparacaoProdutoPim,
   listarMapeamentosAtributosCanaisPim,
   listarProdutosPim,
+  listarEstadosRevisaoPim,
   listarWorkflowsPim,
   obterProdutoPim,
   obterDeParaConcorrentePim,
@@ -845,15 +852,7 @@ function valorCelulaTabela(valor: unknown) {
 }
 
 function exportarTabelaExcel(nomeArquivo: string, linhas: RegistroGenerico[], colunas: string[]) {
-  const cabecalho = colunas.map(rotuloColunaPim).join(';');
-  const corpo = linhas.map((linha) => colunas.map((coluna) => `"${valorCelulaTabela(linha[coluna]).replace(/"/g, '""')}"`).join(';'));
-  const blob = new Blob([`\uFEFF${[cabecalho, ...corpo].join('\n')}`], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${nomeArquivo}-${new Date().toISOString().slice(0, 10)}.csv`;
-  link.click();
-  URL.revokeObjectURL(url);
+  void import('../../servicos/excel').then(m=>m.exportarExcel(nomeArquivo,linhas,colunas.map(chave=>({chave,titulo:rotuloColunaPim(chave)})))).catch(e=>window.alert('Não foi possível exportar: '+e.message));
 }
 
 function rotuloColunaPim(coluna: string) {
@@ -1277,7 +1276,8 @@ function normalizarChaveModeloAlfaNumerico(valor: unknown) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '');
+    .replace(/[^A-Z0-9]+/g, '')
+    .replace(/^(A[SO]KA\d{2}[CK]PB[AB])Z$/, '$1');
 }
 
 function partesChaveModeloAlfaNumerico(valor: unknown) {
@@ -2357,7 +2357,7 @@ export function ConcorrentesDeParaPim() {
   const atributosPim = ((dados?.atributos_pim ?? []) as RegistroGenerico[]);
   const resumo = (dados?.resumo ?? {}) as RegistroGenerico;
   const termo = normalizarTextoPim(busca);
-  const atributosEntregues = new Set(linhas.map((linha) => String(linha.atributo_pim_codigo ?? '')).filter(Boolean));
+  const atributosEntregues = new Set(linhas.filter((linha) => linha.existe_no_pim).flatMap((linha) => (linha.atributo_pim_codigos ?? [linha.atributo_pim_codigo]) as string[]).filter(Boolean));
   const atributosNaoEntregues = atributosPim
     .filter((atributo) => !atributosEntregues.has(String(atributo.codigo)))
     .map((atributo) => ({
@@ -2377,7 +2377,8 @@ export function ConcorrentesDeParaPim() {
     .filter((linha) => {
       if (filtro === 'TODOS' || filtro === 'PIM_SEM_CAMPO_CONCORRENTE') return true;
       if (filtro === 'CONCORRENTE_SEM_DEPARA') return linha.status === 'SEM_DEPARA' || linha.status === 'DESTINO_NAO_ENCONTRADO';
-      if (filtro === 'VINCULADOS') return linha.status === 'VINCULADO';
+      if (filtro === 'VINCULADOS') return linha.status === 'VINCULADO' || linha.status === 'PROVAVEL';
+      if (filtro === 'DUVIDA_UI_UE') return linha.status === 'DUVIDA_UI_UE';
       return true;
     })
     .filter((linha) => !termo || normalizarTextoPim([linha.campo_concorrente, linha.codigo_normalizado, linha.atributo_pim_codigo, linha.atributo_pim_nome, linha.exemplos, linha.status].join(' ')).includes(termo));
@@ -2386,6 +2387,7 @@ export function ConcorrentesDeParaPim() {
     setLinhas((atuais) => atuais.map((linha) => String(linha.codigo_normalizado) === codigoNormalizado ? {
       ...linha,
       atributo_pim_codigo: destino,
+      atributo_pim_codigos: destino ? Array.from(new Set([destino, ...((linha.atributo_pim_codigos ?? []) as string[]).filter((codigo) => codigo !== linha.atributo_pim_codigo)])) : [],
       atributo_pim_nome: atributosPim.find((item) => String(item.codigo) === destino)?.nome_exibido ?? '',
       status: destino ? 'VINCULADO' : 'SEM_DEPARA',
       existe_no_pim: Boolean(destino)
@@ -2404,16 +2406,30 @@ export function ConcorrentesDeParaPim() {
       setErro('Selecione um concorrente para salvar o De/Para.');
       return;
     }
-    const dePara = Object.fromEntries(linhas.filter((linha) => String(linha.atributo_pim_codigo ?? '').trim()).map((linha) => [String(linha.campo_concorrente || linha.codigo_normalizado), String(linha.atributo_pim_codigo)]));
+    const dePara = Object.fromEntries(linhas.flatMap((linha) => {
+      const destino = linha.status === 'DUVIDA_UI_UE' ? '' : String(linha.atributo_pim_codigo ?? '');
+      return [[String(linha.campo_concorrente || linha.codigo_normalizado), destino], [String(linha.codigo_normalizado), destino]];
+    }));
+    const regrasAtuais = ((dados?.fonte as RegistroGenerico | undefined)?.regras ?? fonte.regras ?? {}) as RegistroGenerico;
+    const multiplos = { ...((regrasAtuais.de_para_multiplos ?? {}) as RegistroGenerico) };
+    for (const linha of linhas) {
+      if (Array.isArray(linha.atributo_pim_codigos)) multiplos[String(linha.codigo_normalizado)] = linha.status === 'DUVIDA_UI_UE' ? [] : linha.atributo_pim_codigos;
+    }
+    const catalogoAtual = Array.isArray(regrasAtuais.de_para_catalogo) ? regrasAtuais.de_para_catalogo as RegistroGenerico[] : [];
+    const catalogo = catalogoAtual.map((campo) => {
+      const linha = linhas.find((item) => item.codigo_normalizado === campo.codigo_normalizado);
+      return linha ? { ...campo, destino_sugerido: linha.atributo_pim_codigo, status: linha.status } : campo;
+    });
     setCarregando(true);
     setErro('');
     try {
       await salvarFonteComparacaoPim({
         ...fonte,
-        regras: { ...((fonte.regras ?? {}) as RegistroGenerico), de_para: dePara }
+        alterado_em: (dados?.fonte as RegistroGenerico | undefined)?.alterado_em ?? fonte.alterado_em,
+        regras: { ...regrasAtuais, de_para: dePara, de_para_catalogo: catalogo, de_para_multiplos: multiplos }
       });
       await carregarDePara(fonteId);
-      setMensagem(`De/Para salvo para ${String(fonte.nome)} com ${Object.keys(dePara).length} vínculo(s).`);
+      setMensagem(`De/Para salvo para ${String(fonte.nome)} com ${linhas.filter((linha) => linha.status !== 'DUVIDA_UI_UE' && String(linha.atributo_pim_codigo ?? '').trim()).length} vínculo(s).`);
     } catch (error) {
       setErro(error instanceof Error ? error.message : 'Falha ao salvar De/Para.');
     } finally {
@@ -2427,8 +2443,8 @@ export function ConcorrentesDeParaPim() {
       return {
         campo_concorrente: linha.campo_concorrente,
         codigo_normalizado: linha.codigo_normalizado,
-        nosso_atributo_codigo: linha.atributo_pim_codigo ?? '',
-        nosso_atributo_descricao: atributo?.nome_exibido ?? linha.atributo_pim_nome ?? '',
+        nosso_atributo_codigo: Array.isArray(linha.atributo_pim_codigos) && linha.atributo_pim_codigos.length ? linha.atributo_pim_codigos.join(' | ') : linha.atributo_pim_codigo ?? '',
+        nosso_atributo_descricao: Array.isArray(linha.atributo_pim_codigos) && linha.atributo_pim_codigos.length ? (linha.atributo_pim_codigos as string[]).map((codigo) => atributosPim.find((item) => String(item.codigo) === codigo)?.nome_exibido ?? codigo).join(' | ') : atributo?.nome_exibido ?? linha.atributo_pim_nome ?? '',
         status: linha.status,
         ocorrencias: linha.ocorrencias,
         exemplos: linha.exemplos
@@ -2457,12 +2473,14 @@ export function ConcorrentesDeParaPim() {
         const encontrado = linhasArquivo.find((item: RegistroGenerico) => normalizarTextoPim(item.campo_concorrente ?? item.codigo_normalizado ?? '') === normalizarTextoPim(linha.campo_concorrente ?? linha.codigo_normalizado ?? ''));
         const destinoInformado = String(encontrado?.nosso_atributo_codigo ?? encontrado?.atributo_pim_codigo ?? encontrado?.destino ?? encontrado?.atributo_pim ?? '').trim();
         const descricaoInformada = String(encontrado?.nosso_atributo_descricao ?? encontrado?.atributo_pim_nome ?? encontrado?.descricao_atributo ?? '').trim();
-        const destino = destinoInformado || String(atributosPim.find((atributo) => normalizarTextoPim(atributo.nome_exibido ?? '') === normalizarTextoPim(descricaoInformada))?.codigo ?? '');
+        const destinos = Array.from(new Set(destinoInformado ? destinoInformado.split('|').map((item) => item.trim()).filter(Boolean) : descricaoInformada.split('|').map((descricao) => String(atributosPim.find((atributo) => normalizarTextoPim(atributo.nome_exibido ?? '') === normalizarTextoPim(descricao.trim()))?.codigo ?? '')).filter(Boolean)));
+        const destino = destinos[0];
         if (!encontrado || !destino) return linha;
         alterados += 1;
         return {
           ...linha,
           atributo_pim_codigo: destino,
+          atributo_pim_codigos: destinos,
           atributo_pim_nome: atributosPim.find((item) => String(item.codigo) === destino)?.nome_exibido ?? '',
           status: 'VINCULADO',
           existe_no_pim: true
@@ -2514,6 +2532,7 @@ export function ConcorrentesDeParaPim() {
           <option value="CONCORRENTE_SEM_DEPARA">Concorrente tem e não temos vínculo</option>
           <option value="PIM_SEM_CAMPO_CONCORRENTE">Nós temos e ele não entrega</option>
           <option value="VINCULADOS">Vinculados</option>
+          <option value="DUVIDA_UI_UE">Dúvida: unidade interna ou externa</option>
         </select>
       </div>
       {filtro === 'PIM_SEM_CAMPO_CONCORRENTE' ? (
@@ -2532,14 +2551,35 @@ export function ConcorrentesDeParaPim() {
           linhas={linhasFiltradas}
           colunas={colunas}
           vazio="Nenhum campo encontrado para este concorrente."
-          renderAcoes={(linha) => <select value={String(linha.atributo_pim_codigo ?? '')} onChange={(e) => atualizarLinha(String(linha.codigo_normalizado), e.target.value)}><option value="">Sem vínculo</option>{atributosPim.map((atributo) => <option key={String(atributo.codigo)} value={String(atributo.codigo)}>{String(atributo.nome_exibido)} · {String(atributo.codigo)}</option>)}</select>}
+          renderAcoes={(linha) => <div><select value={String(linha.atributo_pim_codigo ?? '')} onChange={(e) => atualizarLinha(String(linha.codigo_normalizado), e.target.value)}><option value="">Sem vínculo</option>{atributosPim.map((atributo) => <option key={String(atributo.codigo)} value={String(atributo.codigo)}>{String(atributo.nome_exibido)} · {String(atributo.codigo)}</option>)}</select>{linha.status === 'DUVIDA_UI_UE' && <button type="button" className="ghost" onClick={() => atualizarLinha(String(linha.codigo_normalizado), String(linha.atributo_pim_codigo ?? ''))}>Confirmar UI/UE</button>}</div>}
         />
       )}
     </section>
   </div>;
 }
 
-export function ComparacaoConcorrentesPim() {
+function ImagemPrincipalCabecalho({url,abrir}:{url:string;abrir:()=>void}) {
+  const [falhou,setFalhou]=useState(false),[ampliada,setAmpliada]=useState(false);
+  const dialogo=useRef<HTMLElement>(null);
+  useDialogCadastro(dialogo,ampliada,()=>setAmpliada(false));
+  return <><button type="button" className="pimProdutoImagemPrincipal" title={url&&!falhou?'Ampliar imagem principal':'Ver imagens do produto'} aria-label="Imagem principal do produto" onClick={()=>url&&!falhou?setAmpliada(true):abrir()}>
+    {url&&!falhou?<img src={url} alt="Imagem principal do produto" onError={()=>setFalhou(true)}/>:<><ImageIcon size={25}/><small>{falhou?'Imagem indisponível':'Imagem principal'}</small></>}
+  </button>{ampliada&&createPortal(<div className="pimRevisaoOverlay" onClick={e=>{if(e.target===e.currentTarget)setAmpliada(false);}}>
+    <section ref={dialogo} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Imagem principal ampliada" className="pimRevisaoModal pimImagemPrincipalModal">
+      <header><h2>Imagem principal</h2><button type="button" className="ghost" title="Fechar imagem" aria-label="Fechar imagem" onClick={()=>setAmpliada(false)}><X size={19}/></button></header>
+      <div className="pimImagemPrincipalAmpliada"><img src={url} alt="Imagem principal ampliada do produto"/></div>
+      <footer><button type="button" className="ghost" onClick={()=>setAmpliada(false)}>Fechar</button><button type="button" className="primary" onClick={()=>{setAmpliada(false);abrir();}}><ImageIcon size={16}/>Ver todas as imagens</button></footer>
+    </section>
+  </div>,document.body)}</>;
+}
+
+export function ComparacaoConcorrentesPim({ usuario }: { usuario?: RegistroGenerico } = {}) {
+  const [estadosRevisao,setEstadosRevisao]=useState<RegistroGenerico[]>([]);
+  const [filtroRevisao,setFiltroRevisao]=useState('NAO');
+  const [modalRevisao,setModalRevisao]=useState<'REVISAR'|'HISTORICO'|'REABRIR'|null>(null);
+  const gravacoesConsolidado=useRef<Promise<unknown>>(Promise.resolve());
+  const erroGravacaoConsolidado=useRef(false);
+  useEffect(()=>{const atualizar=()=>{listarEstadosRevisaoPim().then(setEstadosRevisao).catch(()=>{});};const timer=window.setInterval(atualizar,30000);window.addEventListener('focus',atualizar);return()=>{window.clearInterval(timer);window.removeEventListener('focus',atualizar);};},[]);
   const [fontes, setFontes] = useState<RegistroGenerico[]>([]);
   const [produtos, setProdutos] = useState<RegistroGenerico[]>([]);
   const [comparacoes, setComparacoes] = useState<RegistroGenerico[]>([]);
@@ -2553,11 +2593,30 @@ export function ComparacaoConcorrentesPim() {
   const [fontesFiltro, setFontesFiltro] = useState<string[]>([]);
   const [filtroConcorrentesAberto, setFiltroConcorrentesAberto] = useState(false);
   const [grupoSelecionado, setGrupoSelecionado] = useState('Todos');
+  const [filtroStatusVinculo,setFiltroStatusVinculo]=useState('TODOS');
+  const [salvandoValidacao,setSalvandoValidacao]=useState<string|null>(null);
+  const [avisosRevisaoFechados,setAvisosRevisaoFechados]=useState<string[]>([]);
+  const [pesquisandoOficiais,setPesquisandoOficiais]=useState(false);
+  const [filtroAtributosAberto, setFiltroAtributosAberto] = useState(false);
+  const [buscaAtributoMatriz, setBuscaAtributoMatriz] = useState('');
+  const [vinculoRapido, setVinculoRapido] = useState<{ fonteId: number; produtoId: number; codigo: string; nome: string } | null>(null);
+  const [origemVinculoRapido, setOrigemVinculoRapido] = useState('');
+  const [destinosVinculoRapido, setDestinosVinculoRapido] = useState<string[]>([]);
+  const [buscaDestinosVinculo, setBuscaDestinosVinculo] = useState('');
+  const [buscaVinculoRapido, setBuscaVinculoRapido] = useState('');
+  const [salvandoVinculoRapido, setSalvandoVinculoRapido] = useState(false);
+  const [erroVinculoRapido, setErroVinculoRapido] = useState('');
   const [somenteDiferencas, setSomenteDiferencas] = useState(false);
   const [somenteComDados, setSomenteComDados] = useState(false);
   const [listaProdutosRecolhida, setListaProdutosRecolhida] = useState(false);
   const [configAberta, setConfigAberta] = useState(false);
-  const [modoDetalhe, setModoDetalhe] = useState(false);
+  const [telaExpandida, setTelaExpandida] = useState(false);
+  useEffect(() => {
+    if (!telaExpandida) return;
+    const overflowAnterior = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = overflowAnterior; };
+  }, [telaExpandida]);
   const [modalFonteId, setModalFonteId] = useState<number | null>(null);
   const [urlFonte, setUrlFonte] = useState('');
   const [deParaTexto, setDeParaTexto] = useState('');
@@ -2566,6 +2625,8 @@ export function ComparacaoConcorrentesPim() {
   const [buscaDePara, setBuscaDePara] = useState('');
   const [mostrarMapeados, setMostrarMapeados] = useState(true);
   const [consolidadoEditado, setConsolidadoEditado] = useState<Record<string, string>>({});
+  const [atualizandoMatriz, setAtualizandoMatriz] = useState(false);
+  const [salvandoPrioridadeERP, setSalvandoPrioridadeERP] = useState(false);
   const [enriquecimentoAberto, setEnriquecimentoAberto] = useState(false);
   const [fontesEnriquecimento, setFontesEnriquecimento] = useState<number[]>([]);
   const [progressoEnriquecimento, setProgressoEnriquecimento] = useState({ atual: 0, total: 0 });
@@ -2585,7 +2646,8 @@ export function ComparacaoConcorrentesPim() {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '');
+    .replace(/[^A-Z0-9]/g, '')
+    .replace(/^(A[SO]KA\d{2}[CK]PB[AB])Z$/, '$1');
 
   const normalizarTextoBusca = (valor: unknown) => String(valor ?? '')
     .normalize('NFD')
@@ -2613,7 +2675,7 @@ export function ComparacaoConcorrentesPim() {
     return normalizarTextoBusca(termoOriginal).split(' ').filter(Boolean).every((parte) => textoNormalizado.includes(parte));
   }
 
-  const fontesConcorrentes = fontes.filter((item) => item.tipo_fonte === 'CONCORRENTE' && item.ativo !== false);
+  const fontesConcorrentes = fontes.filter((item) => ['CONCORRENTE','FABRICANTE'].includes(String(item.tipo_fonte)) && item.ativo !== false);
   const produtosConjuntos = produtos.filter(ehConjuntoClimatizacao);
 
   function separarCodigosModelo(valor: unknown) {
@@ -2671,7 +2733,8 @@ export function ComparacaoConcorrentesPim() {
         ? codigos.filter((codigo) => encontradosSalvos.some((item) => normalizarChave(item) === normalizarChave(codigo)))
         : codigos.filter((codigo) => registros.some((registro) => registroContemCodigoModelo(registro, codigo)));
       const status = encontrados.length === 0 ? 'cinza' : encontrados.length === codigos.length ? 'verde' : 'vermelho';
-      return { fonte, encontrados, status };
+      const registroManual = registrosConcorrenteProduto(produto, fonte).some((registro) => ((registro.dados as RegistroGenerico | undefined)?.__VINCULO_MANUAL as RegistroGenerico | undefined)?.confirmado === true);
+      return { fonte, encontrados, status, vinculoManual: coberturaSalva?.vinculo_manual === true || registroManual };
     });
     const codigosEncontrados = codigos.filter((codigo) => fontes.some((fonte) => fonte.encontrados.some((item) => normalizarChave(item) === normalizarChave(codigo))));
     const status = codigos.length === 0 || codigosEncontrados.length === 0 ? 'cinza' : codigosEncontrados.length === codigos.length ? 'verde' : 'vermelho';
@@ -2679,10 +2742,14 @@ export function ComparacaoConcorrentesPim() {
   }
 
   function fontesComDadosProduto(produto: RegistroGenerico) {
-    return new Set(coberturaProduto(produto).fontes.filter((item) => item.encontrados.length > 0).map((item) => String(item.fonte.fonte_codigo ?? item.fonte.codigo ?? item.fonte.id)));
+    return new Set(coberturaProduto(produto).fontes.filter((item) => item.encontrados.length > 0 || item.vinculoManual).map((item) => String(item.fonte.fonte_codigo ?? item.fonte.codigo ?? item.fonte.id)));
   }
 
   const produtosFiltrados = produtosConjuntos.filter((produto) => {
+    const revisado=estadosRevisao.some(e=>Number(e.produto_id)===Number(produto.id)&&e.vigente);
+    if(filtroRevisao==='APROVADOS'&&!estadosRevisao.some(e=>Number(e.produto_id)===Number(produto.id)&&e.etapa==='APROVADO'&&e.vigente))return false;
+    if(filtroRevisao==='NAO_APROVADOS'&&!estadosRevisao.some(e=>Number(e.produto_id)===Number(produto.id)&&e.etapa==='NAO_APROVADO'))return false;
+    if((filtroRevisao==='NAO'&&revisado)||(filtroRevisao==='SIM'&&!revisado))return false;
     const textoProduto = normalizarTextoBusca([
       produto.codigo_erp_decis,
       produto.codigo_interno,
@@ -2707,17 +2774,20 @@ export function ComparacaoConcorrentesPim() {
   async function carregar() {
     setErro('');
     try {
-      const [fontesRetorno, produtosRetorno, coberturasRetorno] = await Promise.all([
+      const [fontesRetorno, produtosRetorno, coberturasRetorno, revisoesRetorno] = await Promise.all([
         listarFontesComparacaoPim(),
         listarProdutosPim(),
-        listarCoberturaConcorrentesPim()
+        listarCoberturaConcorrentesPim(),
+        listarEstadosRevisaoPim()
       ]);
       setFontes(fontesRetorno);
       setProdutos(produtosRetorno);
       setCoberturasConcorrentes(coberturasRetorno);
+      setEstadosRevisao(revisoesRetorno);
       setComparacoes([]);
       const conjuntos = produtosRetorno.filter(ehConjuntoClimatizacao);
-      if (!produtoSelecionadoId && conjuntos[0]?.id) setProdutoSelecionadoId(Number(conjuntos[0].id));
+      const primeiro=conjuntos.find(p=>!revisoesRetorno.some(e=>Number(e.produto_id)===Number(p.id)&&e.vigente));
+      if (!produtoSelecionadoId && primeiro?.id) setProdutoSelecionadoId(Number(primeiro.id));
     } catch (error) {
       setErro(error instanceof Error ? error.message : 'Falha ao carregar a matriz de concorrentes.');
     }
@@ -2748,7 +2818,9 @@ export function ComparacaoConcorrentesPim() {
   }, [produtoSelecionadoId]);
 
   const produtoSelecionado = (matriz?.produto ?? produtosConjuntos.find((item) => Number(item.id) === Number(produtoSelecionadoId))) as RegistroGenerico | undefined;
-  const fontesMatriz = ((matriz?.fontes ?? fontesConcorrentes) as RegistroGenerico[]).filter((item) => item.tipo_fonte === 'CONCORRENTE' || !item.tipo_fonte);
+  const fontesMatriz = ((matriz?.fontes ?? fontesConcorrentes) as RegistroGenerico[])
+    .filter((item) => ['CONCORRENTE','FABRICANTE'].includes(String(item.tipo_fonte)) || !item.tipo_fonte)
+    .map((item): RegistroGenerico => ({ ...fontes.find((fonte) => Number(fonte.id) === Number(item.id)), ...item, nome: item.tipo_fonte === 'FABRICANTE' ? String(produtoSelecionado?.marca || 'Fabricante') : item.nome }));
   const codigosPublicacao = new Set(['SHOPPUB', 'ANYMARKET', 'ML', 'AMAZON', 'SHOPEE', 'B2W', 'CASAS_B', 'VALIDACAO_SAMARA', 'VALIDACAO_SANDRO']);
   const atributosMatriz = ((matriz?.atributos ?? []) as RegistroGenerico[]).filter((item) => {
     const grupo = normalizarChave(item.grupo ?? '');
@@ -2756,14 +2828,25 @@ export function ComparacaoConcorrentesPim() {
     return grupo !== 'PUBLICACAO' && !codigosPublicacao.has(codigo);
   });
   const atributosParaDePara = Array.from(new Map(atributosMatriz.map((item) => [String(item.codigo), item])).values()).sort((a, b) => String(a.nome ?? a.codigo).localeCompare(String(b.nome ?? b.codigo), 'pt-BR'));
+  const coberturaSelecionada = produtoSelecionado ? coberturaProduto(produtoSelecionado) : { codigos: [], codigosEncontrados: [], fontes: [], status: 'cinza' };
+  const fontesVisiveisMatriz = fontesMatriz.filter((fonte) => {
+    const cobertura = coberturaSelecionada.fontes.find((item) => Number(item.fonte.id) === Number(fonte.id));
+    const registro = ((matriz?.registros_fontes ?? []) as RegistroGenerico[]).find((item) => Number(item.fonte_id) === Number(fonte.id));
+    const manual = ((registro?.dados as RegistroGenerico | undefined)?.__VINCULO_MANUAL as RegistroGenerico | undefined)?.confirmado === true;
+    return Boolean(cobertura?.encontrados.length || cobertura?.vinculoManual || manual || (['FABRICANTE','MANUAL'].includes(String(fonte.tipo_fonte))&&Number(registro?.confiabilidade?.correspondencias)>0))
+      && atributosMatriz.some((linha) => possuiValor(valorDaFonte(linha, fonte)?.valor));
+  });
 
   useEffect(() => {
     const consolidado = matriz?.consolidado && typeof matriz.consolidado === 'object' ? matriz.consolidado as Record<string, unknown> : {};
-    const manual = Object.fromEntries(Object.entries(consolidado).map(([codigo, valor]) => [codigo, String(valor && typeof valor === 'object' ? (valor as Record<string, unknown>).valor ?? '' : valor ?? '')]));
+    const manual = Object.fromEntries(Object.entries(consolidado).filter(([, valor]) => valor && typeof valor === 'object' && (valor as RegistroGenerico).origem === 'MANUAL').map(([codigo, valor]) => [codigo, String((valor as RegistroGenerico).valor ?? '')]));
     setConsolidadoEditado(manual);
   }, [matriz]);
 
   function valorConsolidadoAutomatico(linha: RegistroGenerico) {
+    const prioritaria=fontesMatriz.find(f=>Number(f.id)===Number(matriz?.fonte_prioritaria_id));
+    const preferido=prioritaria?valorDaFonte(linha,prioritaria)?.valor:undefined;
+    if(possuiValor(preferido))return String(preferido);
     const ocorrencias = new Map<string, { valor: string; quantidade: number }>();
     fontesMatriz.forEach((fonte) => {
       const valor = valorDaFonte(linha, fonte)?.valor;
@@ -2775,20 +2858,96 @@ export function ComparacaoConcorrentesPim() {
     return Array.from(ocorrencias.values()).sort((a, b) => b.quantidade - a.quantidade || a.valor.localeCompare(b.valor, 'pt-BR'))[0]?.valor ?? '';
   }
 
+  function statusVinculo(linha:RegistroGenerico){
+    const salvo=((matriz?.consolidado??{}) as RegistroGenerico)[String(linha.codigo)] as RegistroGenerico|undefined;
+    if ((linha.codigo==='SKU_CJ'||linha.priorizar_erp===true)&&possuiValor(linha.valor_erp)) return 'Validado';
+    if (salvo?.validado===true&&possuiValor(valorConsolidado(linha))&&String(salvo.valor??'')===valorConsolidado(linha)) return 'Validado';
+    const valores=new Set(fontesMatriz.map(f=>valorDaFonte(linha,f)?.valor).filter(possuiValor).map(v=>String(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR')));
+    return valores.size===0?'Pendente':valores.size===1?'Proposto':'Validar';
+  }
+
+  async function alterarValidacao(linha:RegistroGenerico,validado:boolean){
+    if(!produtoSelecionadoId||matriz?.revisao_bloqueada||salvandoValidacao)return;
+    const codigo=String(linha.codigo),valor=valorConsolidado(linha);
+    setSalvandoValidacao(codigo);
+    try{
+      await gravacoesConsolidado.current;
+      if(erroGravacaoConsolidado.current)throw new Error('Atualize os dados antes de validar: há uma alteração que não foi salva.');
+      const gravacao=salvarConsolidadoComparacaoPim(produtoSelecionadoId,{codigo,valor,validado});
+      gravacoesConsolidado.current=Promise.allSettled([gravacoesConsolidado.current,gravacao]);
+      const salvo=await gravacao;
+      setMatriz(atual=>atual?{...atual,consolidado:{...((atual.consolidado??{}) as RegistroGenerico),[codigo]:salvo}}:atual);
+      setConsolidadoEditado(atual=>({...atual,[codigo]:valor}));
+      setMensagem(validado?'Valor escolhido validado.':'Validação do atributo retirada.');
+    }catch(error){setErro(error instanceof Error?error.message:'Não foi possível salvar a validação.');}
+    finally{setSalvandoValidacao(null);}
+  }
+
   function valorConsolidado(linha: RegistroGenerico) {
+    if(matriz?.revisao_bloqueada)return String(matriz.consolidado_revisado?.[String(linha.codigo)]??'');
+    if (linha.codigo === 'SKU_CJ' || linha.priorizar_erp === true) return String(linha.valor_erp ?? '');
     const manual = consolidadoEditado[String(linha.codigo)];
     return manual !== undefined ? manual : valorConsolidadoAutomatico(linha);
   }
 
   async function salvarConsolidadoLocal(codigo: string, valor: string) {
+    if(matriz?.revisao_bloqueada)return;
     if (!produtoSelecionadoId) return;
+    const linha = atributosMatriz.find((item) => String(item.codigo) === codigo);
+    if (!linha || codigo === 'SKU_CJ' || linha.priorizar_erp === true) return;
+    const anterior = ((matriz?.consolidado ?? {}) as RegistroGenerico)[codigo] as RegistroGenerico | undefined;
+    if (valor === (anterior?.origem === 'MANUAL' ? String(anterior.valor ?? '') : valorConsolidadoAutomatico(linha))) return;
     setConsolidadoEditado((atual) => ({ ...atual, [codigo]: valor }));
     try {
-      await salvarConsolidadoComparacaoPim(produtoSelecionadoId, { codigo, valor });
+      const gravacao=salvarConsolidadoComparacaoPim(produtoSelecionadoId, { codigo, valor });
+      gravacoesConsolidado.current=Promise.allSettled([gravacoesConsolidado.current,gravacao]);
+      const salvo = await gravacao;
+      setMatriz((atual) => atual ? { ...atual, consolidado: { ...((atual.consolidado ?? {}) as RegistroGenerico), [codigo]: salvo } } : atual);
       setMensagem(`Consolidado do atributo ${codigo} salvo.`);
+      setEstadosRevisao(await listarEstadosRevisaoPim());
     } catch (error) {
       setErro(error instanceof Error ? error.message : 'Falha ao salvar o Consolidado.');
+      erroGravacaoConsolidado.current=true;
+      setConsolidadoEditado((atual) => {
+        const restaurado = { ...atual };
+        if (anterior?.origem === 'MANUAL') restaurado[codigo] = String(anterior.valor ?? '');
+        else delete restaurado[codigo];
+        return restaurado;
+      });
     }
+  }
+
+  async function atualizarMatrizSelecionada() {
+    if (!produtoSelecionadoId || atualizandoMatriz) return;
+    setAtualizandoMatriz(true);
+    try {
+      const novaMatriz = await obterMatrizComparacaoProdutoPim(produtoSelecionadoId);
+      const novasFontes = await listarFontesComparacaoPim();
+      setMatriz(novaMatriz);
+      setFontes(novasFontes);
+      setEstadosRevisao(await listarEstadosRevisaoPim());
+      erroGravacaoConsolidado.current=false;
+      setMensagem('Dados e De/Para atualizados.');
+    } catch (error) { setErro(error instanceof Error ? error.message : 'Falha ao atualizar os dados.'); }
+    finally { setAtualizandoMatriz(false); }
+  }
+
+  async function alterarPrioridadeERP(linha: RegistroGenerico, priorizar: boolean) {
+    if(matriz?.revisao_bloqueada)return;
+    if (!produtoSelecionadoId || salvandoPrioridadeERP || linha.codigo === 'SKU_CJ') return;
+    setSalvandoPrioridadeERP(true);
+    try {
+      const codigo = String(linha.codigo);
+      const gravacao=salvarConsolidadoComparacaoPim(produtoSelecionadoId, { codigo, priorizar_erp: priorizar });
+      gravacoesConsolidado.current=Promise.allSettled([gravacoesConsolidado.current,gravacao]);
+      const salvo = await gravacao;
+      setMatriz((atual) => atual ? { ...atual,
+        consolidado: { ...((atual.consolidado ?? {}) as RegistroGenerico), [codigo]: salvo },
+        atributos: (atual.atributos as RegistroGenerico[]).map((item) => item.codigo === codigo ? { ...item, priorizar_erp: priorizar } : item)
+      } : atual);
+      setEstadosRevisao(await listarEstadosRevisaoPim());
+    } catch (error) { erroGravacaoConsolidado.current=true;setErro(error instanceof Error ? error.message : 'Falha ao salvar prioridade ERP.'); }
+    finally { setSalvandoPrioridadeERP(false); }
   }
 
   function abrirEnriquecimento() {
@@ -2823,7 +2982,8 @@ export function ComparacaoConcorrentesPim() {
           url,
           produto_id: produtoSelecionadoId,
           chave_original: produtoModelo,
-          salvar_url_base: false
+          salvar_url_base: false,
+          vinculo_manual: Boolean(url && coberturaSelecionada.fontes.find((item) => Number(item.fonte.id) === fonteId)?.vinculoManual)
         });
         setProgressoEnriquecimento((atual) => ({ ...atual, atual: atual.atual + 1 }));
       }
@@ -2855,7 +3015,7 @@ export function ComparacaoConcorrentesPim() {
     setModalMidia(tipo);
     setFiltroMidiaFonte('TODAS');
     setMidiasMarcadas([]);
-    setMidiaSelecionada(candidatos[0] ?? null);
+    setMidiaSelecionada(null);
   }
 
   function alternarMidiaMarcada(candidato: RegistroGenerico) {
@@ -2896,6 +3056,7 @@ export function ComparacaoConcorrentesPim() {
   }
 
   async function aprovarMidiasSelecionadas() {
+    if(matriz?.revisao_bloqueada){setErro('Cadastro bloqueado: reabra a revisão antes de alterar imagens ou manuais.');return;}
     if (!produtoSelecionadoId || !modalMidia) return;
     const candidatos = midiaProduto.filter((item) => String(item.tipo) === modalMidia && midiasMarcadas.includes(String(item.url)));
     if (candidatos.length === 0) {
@@ -2919,6 +3080,7 @@ export function ComparacaoConcorrentesPim() {
         });
       }
       const urlsSalvas = new Set(candidatos.map((item) => String(item.url)));
+      setMatriz(await obterMatrizComparacaoProdutoPim(produtoSelecionadoId));
       setMensagem(`${candidatos.length} material(is) escolhido(s) e gravado(s) para o Conjunto selecionado.`);
       setMidiaProduto((atual) => atual.map((item) => urlsSalvas.has(String(item.url)) ? { ...item, status: 'ESCOLHIDO' } : item));
       setMidiasMarcadas([]);
@@ -2945,19 +3107,21 @@ export function ComparacaoConcorrentesPim() {
   }
 
   const linhasMatriz = atributosMatriz
+    .filter(item=>filtroStatusVinculo==='TODOS'||statusVinculo(item)===filtroStatusVinculo)
     .filter((item) => grupoSelecionado === 'Todos' || String(item.grupo ?? 'Atributos ERP') === grupoSelecionado)
+    .filter((item) => atendeBuscaLike([item.nome, item.codigo].filter(Boolean).join(' '), buscaAtributoMatriz))
     .filter((item) => {
       if (!somenteComDados) return true;
-      return possuiValor(item.valor_erp) || fontesMatriz.some((fonte) => possuiValor(valorDaFonte(item, fonte)?.valor));
+      return possuiValor(item.valor_erp) || fontesVisiveisMatriz.some((fonte) => possuiValor(valorDaFonte(item, fonte)?.valor));
     })
     .filter((item) => {
       if (!somenteDiferencas) return true;
-      return fontesMatriz.some((fonte) => estadoDaCelula(item.valor_erp, valorDaFonte(item, fonte)) === 'divergente');
+      return fontesVisiveisMatriz.some((fonte) => estadoDaCelula(item.valor_erp, valorDaFonte(item, fonte)) === 'divergente');
     });
 
   function abrirModalFonte(fonte: RegistroGenerico) {
     const regras = (fonte.regras && typeof fonte.regras === 'object' ? fonte.regras : {}) as RegistroGenerico;
-    const dePara = { ...DEPARA_CONCORRENTE_PADRAO_UI, ...((regras.de_para && typeof regras.de_para === 'object' ? regras.de_para : {}) as RegistroGenerico) };
+    const dePara = { ...(regras.de_para_estrito === true ? {} : DEPARA_CONCORRENTE_PADRAO_UI), ...((regras.de_para && typeof regras.de_para === 'object' ? regras.de_para : {}) as RegistroGenerico) };
     const registroProdutoFonte = comparacoes.find((item) => Number(item.fonte_id) === Number(fonte.id) && Number(item.produto_id) === Number(produtoSelecionadoId));
     const registroDetalhado = ((matriz?.registros_fontes ?? []) as RegistroGenerico[]).find((item) => Number(item.fonte_id) === Number(fonte.id) && Number(item.produto_id) === Number(produtoSelecionadoId));
     const urlSalvaProduto = urlDaFonteProduto(fonte);
@@ -2985,6 +3149,84 @@ export function ComparacaoConcorrentesPim() {
     setMostrarMapeados(false);
   }
 
+  const fonteVinculoRapido = fontesMatriz.find((fonte) => Number(fonte.id) === vinculoRapido?.fonteId);
+  const registroVinculoRapido = ((matriz?.registros_fontes ?? []) as RegistroGenerico[])
+    .find((registro) => Number(registro.fonte_id) === vinculoRapido?.fonteId);
+  const camposVinculoRapido = [...(registroVinculoRapido?.campos_pendentes ?? []) as RegistroGenerico[], ...(registroVinculoRapido?.campos_mapeados ?? []) as RegistroGenerico[]]
+    .filter((campo) => !String(campo.origem).startsWith('_') && possuiValor(campo.valor))
+    .sort((a, b) => String(a.origem).localeCompare(String(b.origem), 'pt-BR'));
+  const campoVinculoRapido = camposVinculoRapido.find((campo) => String(campo.origem) === origemVinculoRapido);
+
+  function abrirVinculoRapido(fonte: RegistroGenerico, linha: RegistroGenerico) {
+    if (!produtoSelecionadoId) return;
+    const registro = ((matriz?.registros_fontes ?? []) as RegistroGenerico[]).find((item) => Number(item.fonte_id) === Number(fonte.id));
+    const mapeados = (registro?.campos_mapeados ?? []) as RegistroGenerico[];
+    setVinculoRapido({ fonteId: Number(fonte.id), produtoId: produtoSelecionadoId, codigo: String(linha.codigo), nome: String(linha.nome ?? linha.codigo) });
+    const campoAtual = mapeados.find((campo) => campo.destino_sugerido === linha.codigo || ((campo.destinos_sugeridos ?? []) as string[]).includes(String(linha.codigo)));
+    setOrigemVinculoRapido(String(campoAtual?.origem ?? ''));
+    setDestinosVinculoRapido(Array.from(new Set([...(campoAtual?.destinos_sugeridos ?? (campoAtual?.destino_sugerido ? [campoAtual.destino_sugerido] : [])) as string[], String(linha.codigo)])));
+    setBuscaDestinosVinculo('');
+    setBuscaVinculoRapido('');
+    setErroVinculoRapido('');
+  }
+
+  function fecharVinculoRapido() {
+    if (!salvandoVinculoRapido) setVinculoRapido(null);
+  }
+
+  function selecionarOrigemVinculoRapido(origem: string) {
+    setOrigemVinculoRapido(origem);
+    const campo = camposVinculoRapido.find((item) => String(item.origem) === origem);
+    const existentes = (campo?.destinos_sugeridos ?? (campo?.destino_sugerido ? [campo.destino_sugerido] : [])) as string[];
+    setDestinosVinculoRapido(Array.from(new Set([...existentes, ...(vinculoRapido ? [vinculoRapido.codigo] : [])])));
+  }
+
+  async function salvarVinculoRapido(evento: FormEvent) {
+    evento.preventDefault();
+    if (!vinculoRapido || !campoVinculoRapido || !destinosVinculoRapido.length || vinculoRapido.produtoId !== produtoSelecionadoId || salvandoVinculoRapido) return;
+    setSalvandoVinculoRapido(true);
+    setErroVinculoRapido('');
+    try {
+      const fontesAtuais = await listarFontesComparacaoPim();
+      const fonte = fontesAtuais.find((item) => Number(item.id) === vinculoRapido.fonteId);
+      if (!fonte) throw new Error('Concorrente não encontrado.');
+      const regras = (fonte.regras ?? {}) as RegistroGenerico;
+      const normalizarCampo = (valor: unknown) => String(valor ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+      const codigoOrigem = normalizarCampo(origemVinculoRapido);
+      const destinoPrincipal = destinosVinculoRapido[0];
+      const dePara = { ...((regras.de_para ?? {}) as RegistroGenerico) };
+      for (const chave of Object.keys(dePara)) {
+        if (normalizarCampo(chave) === codigoOrigem) dePara[chave] = destinoPrincipal;
+      }
+      dePara[origemVinculoRapido] = destinoPrincipal;
+      dePara[codigoOrigem] = destinoPrincipal;
+      const multiplos = { ...((regras.de_para_multiplos ?? {}) as RegistroGenerico) };
+      for (const chave of Object.keys(multiplos)) {
+        if (normalizarCampo(chave) === codigoOrigem) delete multiplos[chave];
+      }
+      multiplos[codigoOrigem] = destinosVinculoRapido;
+      const catalogo = [...((regras.de_para_catalogo ?? []) as RegistroGenerico[])];
+      const indice = catalogo.findIndex((campo) => normalizarCampo(campo.codigo_normalizado ?? campo.campo_concorrente) === codigoOrigem);
+      const campo = { ...(catalogo[indice] ?? {}), campo_concorrente: origemVinculoRapido, codigo_normalizado: codigoOrigem, destino_sugerido: destinoPrincipal, status: 'VINCULADO' };
+      if (indice >= 0) catalogo[indice] = campo;
+      else catalogo.push(campo);
+      const preferencias = { ...((regras.de_para_preferencias ?? {}) as RegistroGenerico) };
+      for (const destino of destinosVinculoRapido) preferencias[destino] = codigoOrigem;
+      const fonteAtualizada = await salvarFonteComparacaoPim({ ...fonte, alterado_em: fonteVinculoRapido?.alterado_em ?? fonte.alterado_em, regras: { ...regras, de_para: dePara, de_para_multiplos: multiplos, de_para_catalogo: catalogo, de_para_preferencias: preferencias } });
+      setVinculoRapido(null);
+      setMensagem(`De/Para salvo: ${origemVinculoRapido} → ${destinosVinculoRapido.join(', ')} (${String(fonte.nome)}). Aplicado a ${Number(fonteAtualizada.registros_reprocessados ?? 0)} anúncio(s) deste concorrente e às próximas cargas.`);
+      const [novaMatriz, novasFontes] = await Promise.all([obterMatrizComparacaoProdutoPim(vinculoRapido.produtoId), listarFontesComparacaoPim()]);
+      setMatriz(novaMatriz);
+      setFontes(novasFontes);
+    } catch (error) {
+      const mensagemErro = error instanceof Error ? error.message : 'Falha ao salvar o vínculo.';
+      setErroVinculoRapido(mensagemErro);
+      setErro(mensagemErro);
+    } finally {
+      setSalvandoVinculoRapido(false);
+    }
+  }
+
   async function atualizarFonteSelecionada() {
     const fonte = fontes.find((item) => Number(item.id) === Number(modalFonteId));
     if (!fonte || !produtoSelecionadoId) {
@@ -2999,9 +3241,12 @@ export function ComparacaoConcorrentesPim() {
     setErro('');
     setMensagem('');
     try {
-      const deParaBase = Object.fromEntries(deParaTexto.split(/\r?\n/).map((linha) => linha.split('|').map((item) => item.trim())).filter(([origem, destino]) => Boolean(origem && destino)));
-      const deParaPendencias = Object.fromEntries(Object.entries(pendenciasDePara).filter(([origem, destino]) => Boolean(origem && destino)));
-      const dePara = { ...deParaBase, ...deParaPendencias };
+      const deParaBase = Object.fromEntries(deParaTexto.split(/\r?\n/).map((linha) => linha.split('|').map((item) => item.trim())).filter(([origem]) => Boolean(origem)));
+      const dePara = { ...deParaBase };
+      for (const [origem, destino] of Object.entries(pendenciasDePara)) {
+        dePara[origem] = destino;
+        dePara[normalizarTextoPim(origem).toUpperCase()] = destino;
+      }
       await salvarFonteComparacaoPim({
         ...fonte,
         url_base: String(fonte.url_base ?? ''),
@@ -3009,6 +3254,7 @@ export function ComparacaoConcorrentesPim() {
       });
       await carregarFonteComparacaoPim(Number(fonte.id), {
         url: urlFonte.trim(),
+        vinculo_manual: Boolean(urlFonte.trim()),
         produto_id: produtoSelecionadoId,
         chave_original: String(produtoSelecionado?.modelo ?? produtoSelecionado?.codigo_fabricante ?? ''),
         salvar_url_base: false
@@ -3036,7 +3282,7 @@ export function ComparacaoConcorrentesPim() {
       setErro('Para carregar todos, use um template com {MODELO}, {SKU}, {ITEM} ou {CODIGO}. Para um único produto, use a ação de atualização normal.');
       return;
     }
-    const dePara = Object.fromEntries(deParaTexto.split(/\r?\n/).map((linha) => linha.split('|').map((item) => item.trim())).filter(([origem, destino]) => Boolean(origem && destino)));
+    const dePara = Object.fromEntries(deParaTexto.split(/\r?\n/).map((linha) => linha.split('|').map((item) => item.trim())).filter(([origem]) => Boolean(origem)));
     const produtosParaCarregar = produtosConjuntos.slice();
     let cursor = 0;
     let sucesso = 0;
@@ -3089,16 +3335,6 @@ export function ComparacaoConcorrentesPim() {
     }
   }
 
-  const produtoDetalheCampos = [
-    ['ITEM', produtoSelecionado?.codigo_erp_decis ?? produtoSelecionado?.codigo_interno],
-    ['DESCRIÇÃO', produtoSelecionado?.nome_comercial],
-    ['MODELO', produtoSelecionado?.modelo],
-    ['CÓDIGO DO FABRICANTE', produtoSelecionado?.codigo_fabricante],
-    ['MARCA', produtoSelecionado?.marca],
-    ['CATEGORIA', produtoSelecionado?.categoria],
-    ['NCM', produtoSelecionado?.ncm],
-    ['STATUS', produtoSelecionado?.status]
-  ];
     const fonteModal = fontes.find((item) => Number(item.id) === Number(modalFonteId));
   const camposPendentesFonte = (Array.isArray(revisaoFonte?.campos_pendentes) ? revisaoFonte?.campos_pendentes : []) as RegistroGenerico[];
   const camposMapeadosFonte = (Array.isArray(revisaoFonte?.campos_mapeados) ? revisaoFonte?.campos_mapeados : []) as RegistroGenerico[];
@@ -3117,38 +3353,44 @@ export function ComparacaoConcorrentesPim() {
       return termo && (termo === codigo || termo === nome || termo.includes(codigo) || codigo.includes(termo) || termo.includes(nome) || nome.includes(termo));
     });
   }
-    const coberturaSelecionada = produtoSelecionado ? coberturaProduto(produtoSelecionado) : { codigos: [], codigosEncontrados: [], fontes: [], status: 'cinza' };
   // Verde = modelo completo; parcial/amarelo = ao menos um código encontrado.
   // A classe visual legada do parcial continua "vermelho" fora deste modal; a regra de seleção usa a cobertura real.
   const fontesElegiveisEnriquecimento = fontesMatriz.filter((fonte) => {
     const coberturaFonte = coberturaSelecionada.fontes.find((item) => Number(item.fonte.id) === Number(fonte.id));
-    return Boolean(coberturaFonte && coberturaFonte.encontrados.length > 0);
+    return Boolean(coberturaFonte && (coberturaFonte.encontrados.length > 0 || coberturaFonte.vinculoManual));
   });
   const fontesMidia = Array.from(new Map(midiaProduto.filter((item) => !modalMidia || String(item.tipo) === modalMidia).map((item) => [String(item.fonte_codigo ?? item.fonte_id ?? item.fonte_nome ?? 'FONTE'), String(item.fonte_nome ?? item.fonte_codigo ?? 'Fonte')])).entries()).map(([codigo, nome]) => ({ codigo, nome }));
   const midiaVisiveisModal = midiaProduto.filter((item) => String(item.tipo) === String(modalMidia) && (filtroMidiaFonte === 'TODAS' || String(item.fonte_codigo ?? item.fonte_id ?? item.fonte_nome ?? 'FONTE') === filtroMidiaFonte));
+  const estadoRevisao=estadosRevisao.find(e=>Number(e.produto_id)===Number(produtoSelecionadoId));
+  const chaveAvisoRevisao=`${produtoSelecionadoId}:${estadoRevisao?.solicitacao_id}:${estadoRevisao?.motivo??''}`;
 
   return (
-    <section className="painelTabela pimTelaAvancada pimMatrizTela">
+    <section className={`painelTabela pimTelaAvancada pimMatrizTela${telaExpandida ? ' pimMatrizTelaExpandida' : ''}`}>
       <header className="pimMatrizTopoTela">
         <div>
           <span>Cadastro de Produto Central</span>
-          <h2>{modoDetalhe ? 'Ficha completa do Conjunto' : 'Matriz de Concorrentes'}</h2>
-          <p>{modoDetalhe ? 'Modo foco: a lista e os filtros de outros produtos foram ocultados.' : 'Selecione um Conjunto ERP para comparar os 111 atributos da planilha com cada concorrente.'}</p>
+          <h2>Matriz de Concorrentes</h2>
+          <p>Selecione um Conjunto ERP para comparar os atributos do cadastro com cada concorrente.</p>
         </div>
         <div className="pimMatrizTopoAcoes">
-          {produtoSelecionado && <button type="button" className="ghost" onClick={() => setModoDetalhe((atual) => !atual)}>{modoDetalhe ? <><ChevronLeft size={15} />Voltar à matriz</> : <><Maximize2 size={15} />Ver produto inteiro</>}</button>}
-          {produtoSelecionado && !modoDetalhe && <button type="button" className="ghost" onClick={() => setListaProdutosRecolhida((atual) => !atual)}>{listaProdutosRecolhida ? <><PackageSearch size={15} />Mostrar lista de produtos</> : <><ChevronLeft size={15} />Recolher lista de produtos</>}</button>}
-          <button type="button" className={configAberta ? 'primary' : 'ghost'} onClick={() => setConfigAberta((atual) => !atual)}><SlidersHorizontal size={15} />{configAberta ? 'Fechar configuração' : 'Fontes e De/Para'}</button>
+          {produtoSelecionado&&<button type="button" className="ghost" disabled={pesquisandoOficiais||Boolean(matriz?.revisao_bloqueada)} onClick={async()=>{if(!produtoSelecionadoId)return;setPesquisandoOficiais(true);try{const r=await buscarFontesOficiaisPim(produtoSelecionadoId);await carregar();setMatriz(await obterMatrizComparacaoProdutoPim(produtoSelecionadoId));setComparacoes(await listarComparacoesProdutoPim(produtoSelecionadoId));setMensagem(`Pesquisa concluída: ${r.fabricante?.length??0} página(s) oficial(is), ${r.manuais?.length??0} manual(is) confirmados por referência; ${r.falhas?.length??0} pendência(s).`);}catch(error){setErro(error instanceof Error?error.message:'Falha na pesquisa oficial.');}finally{setPesquisandoOficiais(false);}}}><Search size={15}/>{pesquisandoOficiais?'Pesquisando fontes…':'Fabricante e manuais'}</button>}
+          {produtoSelecionado && <button type="button" className="ghost" title="Atualizar dados e De/Para do produto" aria-label="Atualizar dados do produto" disabled={atualizandoMatriz} onClick={atualizarMatrizSelecionada}><RefreshCw size={15} /></button>}
+          {produtoSelecionado && <button type="button" className="ghost" aria-pressed={telaExpandida} onClick={() => setTelaExpandida((atual) => !atual)}>{telaExpandida ? <><Minimize2 size={15} />Voltar à visualização normal</> : <><Maximize2 size={15} />Ver produto inteiro</>}</button>}
+          {produtoSelecionado && !telaExpandida && <button type="button" className="ghost" onClick={() => setListaProdutosRecolhida((atual) => !atual)}>{listaProdutosRecolhida ? <><PackageSearch size={15} />Mostrar lista de produtos</> : <><ChevronLeft size={15} />Recolher lista de produtos</>}</button>}
+          {produtoSelecionado&&<button type="button" className="ghost" disabled={!estadoRevisao?.revisao_id} onClick={()=>setModalRevisao('HISTORICO')}><BadgeCheck size={15}/>Dados revisados</button>}
+          <div className="pimMatrizFontesDocumentacao"><button type="button" className={configAberta ? 'primary' : 'ghost'} onClick={() => setConfigAberta((atual) => !atual)}><SlidersHorizontal size={15} />{configAberta ? 'Fechar configuração' : 'Fontes e De/Para'}</button><DocumentacaoRevisaoCadastro/></div>
         </div>
       </header>
       {mensagem && <div className="sucesso pimMatrizFeedback" role="status"><span>{mensagem}</span><button type="button" className="pimMatrizFeedbackFechar" aria-label="Fechar mensagem de sucesso" title="Fechar mensagem" onClick={() => setMensagem('')}><X size={16} /></button></div>}
       {erro && <div className="alerta pimMatrizFeedback" role="alert"><span>{erro}</span><button type="button" className="pimMatrizFeedbackFechar" aria-label="Fechar mensagem de erro" title="Fechar mensagem" onClick={() => setErro('')}><X size={16} /></button></div>}
-      <div className={`pimMatrizShell${modoDetalhe ? ' pimMatrizShellDetalhe' : ''}${listaProdutosRecolhida ? ' pimMatrizShellListaRecolhida' : ''}`}>
-        {!modoDetalhe && !listaProdutosRecolhida && <aside className="pimMatrizLateral">
+      {estadoRevisao?.etapa==='NAO_APROVADO'&&!avisosRevisaoFechados.includes(chaveAvisoRevisao)&&<div className="alerta pimMatrizFeedback" role="status"><div><strong>Não autorizado · solicitação #{estadoRevisao.solicitacao_id}</strong><p>{String(estadoRevisao.motivo??'Confira o histórico da decisão.')}</p>Cadastro liberado para correção e nova revisão.</div><button type="button" className="pimMatrizFeedbackFechar" aria-label="Fechar aviso de não autorização" title="Fechar aviso" onClick={()=>setAvisosRevisaoFechados(atual=>[...atual,chaveAvisoRevisao])}><X size={16}/></button></div>}
+      <div className={`pimMatrizShell${telaExpandida || listaProdutosRecolhida ? ' pimMatrizShellListaRecolhida' : ''}`}>
+        {!listaProdutosRecolhida && <aside className={`pimMatrizLateral${telaExpandida ? ' pimMatrizLateralExpandida' : ''}`}>
           <div className="pimMatrizLateralTopo">
             <div><span>Catálogo ERP</span><strong>{produtosFiltrados.length} de {produtosConjuntos.length} conjuntos</strong></div>
             <button type="button" className="ghost" onClick={carregar}>Atualizar</button>
           </div>
+          <label className="pimRevisaoFiltroStatus">Revisão cadastral<select aria-label="Filtrar revisão cadastral" value={filtroRevisao} onChange={e=>setFiltroRevisao(e.target.value)}><option value="NAO">Não revisados</option><option value="SIM">Revisados</option><option value="APROVADOS">Aprovados</option><option value="NAO_APROVADOS">Não aprovados</option><option value="TODOS">Todos</option></select></label>
           <input className="pimMatrizBusca" placeholder="Buscar descrição, SKU, modelo ou marca · use % como coringa" value={buscaProduto} onChange={(e) => setBuscaProduto(e.target.value)} />
           <div className="pimMatrizFiltroConcorrentes">
             <button type="button" className={`pimMatrizFiltroBotao${fontesFiltro.length ? ' active' : ''}`} onClick={() => setFiltroConcorrentesAberto((atual) => !atual)}><Globe2 size={14} /><span>{fontesFiltro.length ? `${fontesFiltro.length} concorrente(s)` : 'Filtrar concorrentes'}</span><SlidersHorizontal size={13} /></button>
@@ -3174,47 +3416,56 @@ export function ComparacaoConcorrentesPim() {
           {produtoSelecionado ? (
             <>
               <div className="pimMatrizCabecalhoProduto">
-                <div>
-                  <span>{String(produtoSelecionado.codigo_erp_decis ?? produtoSelecionado.codigo_interno ?? 'ITEM')}</span>
+                <div className="pimProdutoResumoComImagem">
+                  <div className="pimProdutoIdentificacao">
+                  <div className="pimProdutoCodigoRevisao">
+                    <span>{String(produtoSelecionado.codigo_erp_decis ?? produtoSelecionado.codigo_interno ?? 'ITEM')}</span>
+                    <label className={`pimProdutoRevisado${estadoRevisao?.bloqueado ? ' confirmado' : ''}`} title={estadoRevisao?.bloqueado?'Clique para reabrir a revisão e liberar alterações.':podeRevisarCadastro(usuario)?'Conferir e confirmar todos os dados do consolidado':'Seu perfil não permite confirmar revisões'}>
+                      <span className="pimProdutoRevisadoCheck"><input type="checkbox" aria-label="Revisado" checked={Boolean(estadoRevisao?.bloqueado)} disabled={!podeRevisarCadastro(usuario)} onChange={()=>setModalRevisao(estadoRevisao?.bloqueado?'REABRIR':'REVISAR')}/><Check size={14} aria-hidden="true"/></span><strong>Revisado</strong><small>{estadoRevisao?.bloqueado?'Confirmado':'Pendente'}</small>
+                    </label>
+                  </div>
+                  {estadoRevisao&&<small className="pimProdutoRevisaoRegistro">Solicitação #{estadoRevisao.solicitacao_id} · {estadoRevisao.etapa==='NAO_APROVADO'?'Não autorizado':estadoRevisao.etapa==='CANCELADO'?'Reaberto':estadoRevisao.vigente?'Revisado e bloqueado':'Alterado: reabrir revisão'} · {estadoRevisao.usuario_nome} · {dataRevisao(estadoRevisao.revisado_em)}</small>}
                   <h3>{String(produtoSelecionado.nome_comercial ?? produtoSelecionado.modelo ?? 'Conjunto ERP')}</h3>
                   <p>{String(produtoSelecionado.marca ?? 'Marca não informada')} · Modelo: {String(produtoSelecionado.modelo ?? produtoSelecionado.codigo_fabricante ?? 'Não informado')} · {String(produtoSelecionado.categoria ?? 'Sem categoria')}</p>
                   <div className="pimMatrizCoberturaResumo"><span>Matches por concorrente</span><small>Passe o mouse nas bolinhas ao lado de cada fonte para ver a cobertura do Modelo.</small></div>
+                  </div>
+                  <ImagemPrincipalCabecalho key={`${produtoSelecionadoId}:${matriz?.imagem_principal?.url??''}`} url={Number(matriz?.produto?.id)===Number(produtoSelecionadoId)?String(matriz?.imagem_principal?.url??''):''} abrir={()=>abrirModalMidia('IMAGEM')}/>
                 </div>
                 <div className="pimMatrizKpis">
                   <div className="pimMatrizKpiAtributos"><span>Atributos</span><strong>{atributosMatriz.length}</strong><button type="button" className="primary pimEnriquecimentoBotao" onClick={abrirEnriquecimento}><Sparkles size={13} />Enriquecimento cadastral</button><div className="pimMatrizMidiaKpiBotoes"><button type="button" className="ghost" onClick={() => abrirModalMidia('IMAGEM')}><Globe2 size={13} />Imagens ({midiaProduto.filter((item) => item.tipo === 'IMAGEM').length})</button><button type="button" className="ghost" onClick={() => abrirModalMidia('MANUAL')}><FileUp size={13} />Manuais ({midiaProduto.filter((item) => item.tipo === 'MANUAL').length})</button></div></div>
-                  <div className="pimMatrizKpiColuna"><div><span>Fontes</span><strong>{fontesMatriz.length}</strong></div><div><span>ERP preenchido</span><strong>{atributosMatriz.filter((item) => possuiValor(item.valor_erp)).length}</strong></div></div>
+                  <div className="pimMatrizKpiColuna"><div><span>Fontes com dados</span><strong>{fontesVisiveisMatriz.length}</strong></div><div><span>ERP preenchido</span><strong>{atributosMatriz.filter((item) => possuiValor(item.valor_erp)).length}</strong></div></div>
                 </div>
                 <div className="pimMatrizCabecalhoAcoes">
                   <span>Fontes-base</span>
                   {fontesMatriz.map((fonte) => { const coberturaFonte = coberturaSelecionada.fontes.find((item) => Number(item.fonte.id) === Number(fonte.id)); const encontrados = coberturaFonte?.encontrados ?? []; const statusFonte = coberturaFonte?.status ?? 'cinza'; const hintFonte = `${String(fonte.nome)}: ${encontrados.length}/${coberturaSelecionada.codigos.length} código(s) encontrados · ${statusFonte === 'verde' ? 'modelo completo' : statusFonte === 'vermelho' ? 'cobertura parcial' : 'sem correspondência'}`; return <button type="button" key={String(fonte.id)} onClick={() => abrirModalFonte(fonte)} title={`${hintFonte}${urlDaFonteProduto(fonte) ? ` · ${urlDaFonteProduto(fonte)}` : ''}`}><Globe2 size={13} /><span className="pimFonteNomeComMatch">{coberturaSelecionada.codigos.map((codigo) => { const encontrado = encontrados.some((item) => normalizarChave(item) === normalizarChave(codigo)); return <i key={codigo} className={`pimSemaforoDot ${encontrado ? 'verde' : 'vermelho'}`} title={`${String(fonte.nome)} · ${codigo}: ${encontrado ? 'encontrado' : 'não encontrado'}`} />; })}<span>{String(fonte.nome)}</span></span><small>{urlDaFonteProduto(fonte) ? 'URL do produto' : 'Sem anúncio'}</small></button>; })}
+                  {fontesVisiveisMatriz.length === 0 && <small>Nenhum concorrente com dados e correspondência no modelo.</small>}
                 </div>
               </div>
-              {modoDetalhe && <section className="pimMatrizDetalheFicha">
-                <div className="pimMatrizDetalheTopo"><div><span>Cadastro completo</span><h4>Dados do Conjunto</h4></div><button type="button" className="ghost" onClick={() => setModoDetalhe(false)}><Minimize2 size={15} />Voltar à matriz</button></div>
-                <div className="pimMatrizDadosDiretos">{produtoDetalheCampos.map(([campo, valor]) => <div key={campo}><span>{campo}</span><strong>{possuiValor(valor) ? String(valor) : '—'}</strong></div>)}</div>
-                <div className="pimMatrizDetalheAtributos"><div className="pimMatrizDetalheTitulo"><span>Atributos da planilha</span><strong>{atributosMatriz.length} campos carregados no Conjunto</strong></div><div className="pimMatrizAtributosGrid">{atributosMatriz.map((linha) => <div key={String(linha.codigo)}><span>{String(linha.nome ?? linha.codigo)}</span><strong>{possuiValor(linha.valor_erp) ? String(linha.valor_erp) : '—'}</strong><small>{String(linha.grupo ?? 'Atributos ERP')}</small></div>)}</div></div>
-              </section>}
               <div className="pimMatrizFiltros">
+                <label>Priorizar fonte neste produto<select aria-label="Priorizar fonte neste produto" value={String(matriz?.fonte_prioritaria_id??'')} disabled={Boolean(matriz?.revisao_bloqueada)} onChange={async e=>{if(!produtoSelecionadoId)return;try{await salvarConsolidadoComparacaoPim(produtoSelecionadoId,{codigo:'SKU_CJ',fonte_prioritaria_id:e.target.value?Number(e.target.value):null});setMatriz(await obterMatrizComparacaoProdutoPim(produtoSelecionadoId));setMensagem('Prioridade da fonte atualizada. Campos do ERP e edições manuais preservados.');}catch(error){setErro(error instanceof Error?error.message:'Falha ao atualizar prioridade.');}}}><option value="">Consenso entre fontes</option>{fontesMatriz.map(f=><option key={String(f.id)} value={String(f.id)}>{String(f.nome)}</option>)}</select></label>
+                <label>Status do vínculo<select aria-label="Status do vínculo" value={filtroStatusVinculo} onChange={e=>setFiltroStatusVinculo(e.target.value)}><option value="TODOS">Todos</option><option value="Validado">Validado</option><option value="Proposto">Proposto</option><option value="Validar">Validar</option><option value="Pendente">Pendente</option></select></label>
                 <div className="pimMatrizGrupoChips">{grupos.map((grupo) => <button type="button" key={grupo} className={grupoSelecionado === grupo ? 'active' : ''} onClick={() => setGrupoSelecionado(grupo)}>{grupo}</button>)}</div>
-                <div className="pimMatrizFiltrosChecks"><label className="pimMatrizCheck"><input type="checkbox" checked={somenteDiferencas} onChange={(e) => setSomenteDiferencas(e.target.checked)} /> Somente diferenças</label><label className="pimMatrizCheck"><input type="checkbox" checked={somenteComDados} onChange={(e) => setSomenteComDados(e.target.checked)} /> Somente com dados</label></div>
+                <div className="pimMatrizFiltrosChecks"><button type="button" className="ghost" aria-expanded={filtroAtributosAberto} aria-controls="pimFiltroAtributosMatriz" onClick={() => setFiltroAtributosAberto((atual) => !atual)}><SlidersHorizontal size={14} />{filtroAtributosAberto ? 'Recolher filtro' : 'Filtrar atributos'}{buscaAtributoMatriz.trim() ? ` (${linhasMatriz.length})` : ''}</button><label className="pimMatrizCheck"><input type="checkbox" checked={somenteDiferencas} onChange={(e) => setSomenteDiferencas(e.target.checked)} /> Somente diferenças</label><label className="pimMatrizCheck"><input type="checkbox" checked={somenteComDados} onChange={(e) => setSomenteComDados(e.target.checked)} /> Somente com dados</label></div>
               </div>
+              {filtroAtributosAberto && <div id="pimFiltroAtributosMatriz" className="pimFiltroAtributosMatriz"><label>Atributo<input autoFocus type="search" value={buscaAtributoMatriz} onChange={(evento) => setBuscaAtributoMatriz(evento.target.value)} placeholder="Buscar por nome ou código do atributo" /></label><span role="status">{linhasMatriz.length} de {atributosMatriz.length} atributos</span><button type="button" className="ghost" disabled={!buscaAtributoMatriz} onClick={() => setBuscaAtributoMatriz('')}>Limpar</button></div>}
               <div className="pimMatrizTabelaWrap">
                 <table className="pimMatrizTabela">
-                  <thead><tr><th>Atributo</th><th className="pimConsolidadoCabecalho">Consolidado</th><th className="erp">ERP</th>{fontesMatriz.map((fonte) => <th key={String(fonte.id)}>{String(fonte.nome)}</th>)}</tr></thead>
+                  <thead><tr><th>Atributo</th><th className="pimConsolidadoCabecalho">Consolidado</th><th className="erp">ERP</th>{fontesVisiveisMatriz.map((fonte) => <th key={String(fonte.id)}>{String(fonte.nome)}</th>)}</tr></thead>
                   <tbody>
                     {linhasMatriz.map((linha) => (
                       <tr key={String(linha.codigo)}>
                         <td className="pimMatrizAtributo"><strong>{String(linha.nome ?? linha.codigo)}</strong><small>{String(linha.grupo ?? 'Atributos ERP')}{linha.unidade_medida ? ` · ${String(linha.unidade_medida)}` : ''}</small></td>
-                        <td className="pimMatrizValor pimConsolidadoCelula"><input aria-label={`Consolidado ${String(linha.nome ?? linha.codigo)}`} value={valorConsolidado(linha)} placeholder="—" onChange={(e) => setConsolidadoEditado((atual) => ({ ...atual, [String(linha.codigo)]: e.target.value }))} onBlur={(e) => salvarConsolidadoLocal(String(linha.codigo), e.currentTarget.value)} /></td>
-                        <td className="pimMatrizValor erp"><span title={String(linha.valor_erp ?? '')}>{possuiValor(linha.valor_erp) ? String(linha.valor_erp) : '—'}</span></td>
-                        {fontesMatriz.map((fonte) => {
+                        <td className="pimMatrizValor pimConsolidadoCelula" data-status-vinculo={statusVinculo(linha)}><label className="pimStatusVinculo" title={linha.codigo==='SKU_CJ'||linha.priorizar_erp===true?'Validado automaticamente pela prioridade do ERP':'Confirmar este valor como escolhido'}><input type="checkbox" aria-label={`Validar valor: ${String(linha.nome??linha.codigo)}`} checked={statusVinculo(linha)==='Validado'} disabled={Boolean(matriz?.revisao_bloqueada)||Boolean(salvandoValidacao)||linha.codigo==='SKU_CJ'||linha.priorizar_erp===true||!possuiValor(valorConsolidado(linha))} onChange={e=>alterarValidacao(linha,e.target.checked)}/>{salvandoValidacao===String(linha.codigo)?'Salvando…':statusVinculo(linha)}</label><input aria-label={`Consolidado ${String(linha.nome ?? linha.codigo)}`} value={valorConsolidado(linha)} placeholder="—" title={matriz?.revisao_bloqueada?'Cadastro revisado: reabra a revisão para editar':undefined} readOnly={Boolean(matriz?.revisao_bloqueada)||Boolean(salvandoValidacao)||linha.codigo === 'SKU_CJ' || linha.priorizar_erp === true} onChange={(e) => setConsolidadoEditado((atual) => ({ ...atual, [String(linha.codigo)]: e.target.value }))} onBlur={(e) => salvarConsolidadoLocal(String(linha.codigo), e.currentTarget.value)} /></td>
+                        <td className="pimMatrizValor erp"><div className="pimValorPrioridadeERP"><span title={String(linha.valor_erp ?? '')}>{possuiValor(linha.valor_erp) ? String(linha.valor_erp) : '—'}</span><input type="checkbox" title={linha.codigo === 'SKU_CJ' ? 'SKU do Conjunto sempre utiliza o ERP' : 'Priorizar ERP no consolidado'} aria-label={`Priorizar ERP: ${String(linha.nome ?? linha.codigo)}`} checked={linha.codigo === 'SKU_CJ' || linha.priorizar_erp === true} disabled={Boolean(matriz?.revisao_bloqueada)||linha.codigo === 'SKU_CJ' || salvandoPrioridadeERP} onChange={(e) => alterarPrioridadeERP(linha, e.target.checked)} /></div></td>
+                        {fontesVisiveisMatriz.map((fonte) => {
                           const valor = valorDaFonte(linha, fonte);
                           const estado = estadoDaCelula(linha.valor_erp, valor);
-                          return <td className={`pimMatrizValor ${estado}`} key={String(fonte.id)}><span title={String(valor?.valor ?? '')}>{possuiValor(valor?.valor) ? String(valor?.valor) : 'Sem dado'}</span>{valor?.anuncio_url && <a href={String(valor.anuncio_url)} target="_blank" rel="noreferrer">Evidência</a>}</td>;
+                          const evidenciaUrl = String(valor?.anuncio_url || urlDaFonteProduto(fonte) || '');
+                          return <td className={`pimMatrizValor ${estado}`} key={String(fonte.id)}><span title={String(valor?.valor ?? '')}>{possuiValor(valor?.valor) ? String(valor?.valor) : 'Sem dado'}</span><div className="pimMatrizCelulaAcoes">{evidenciaUrl && <a href={evidenciaUrl} target="_blank" rel="noreferrer" title="Abrir evidência no site do concorrente" aria-label={`Abrir evidência: ${String(fonte.nome)} · ${String(linha.nome ?? linha.codigo)}`}>E</a>}<button type="button" title="Vincular campo do concorrente a este atributo (De/Para)" aria-label={`Vincular atributo: ${String(fonte.nome)} · ${String(linha.nome ?? linha.codigo)}`} onClick={() => abrirVinculoRapido(fonte, linha)}>V</button></div></td>;
                         })}
                       </tr>
                     ))}
-                    {linhasMatriz.length === 0 && <tr><td colSpan={3 + fontesMatriz.length}>Nenhum atributo encontrado para os filtros selecionados.</td></tr>}
+                    {linhasMatriz.length === 0 && <tr><td colSpan={3 + fontesVisiveisMatriz.length}>Nenhum atributo encontrado para os filtros selecionados.</td></tr>}
                   </tbody>
                 </table>
               </div>
@@ -3222,12 +3473,41 @@ export function ComparacaoConcorrentesPim() {
           ) : <div className="pimMatrizVazioPrincipal">Selecione um Conjunto na lista lateral.</div>}
         </main>
       </div>
+      {modalRevisao&&produtoSelecionadoId&&<ModalRevisaoCadastro produtoId={produtoSelecionadoId} modo={modalRevisao} fechar={()=>setModalRevisao(null)} antesDeAbrir={async()=>{await gravacoesConsolidado.current;if(erroGravacaoConsolidado.current)throw new Error('Uma edição do consolidado falhou. Atualize os dados e confira antes de revisar.');}} concluido={async(resultado)=>{
+        setMensagem(modalRevisao==='REABRIR'?'Revisão reaberta, edição liberada e solicitação anterior cancelada.':`Revisão registrada e enviada para aprovação da diretoria${resultado?.solicitacao_id?` · solicitação #${resultado.solicitacao_id}`:''}.`);
+        try{
+          const estados=await listarEstadosRevisaoPim();setEstadosRevisao(estados);
+          if(modalRevisao==='REVISAR'&&filtroRevisao==='NAO'){
+            const proximo=produtosFiltrados.find(p=>Number(p.id)!==Number(produtoSelecionadoId)&&!estados.some(e=>Number(e.produto_id)===Number(p.id)&&e.vigente));
+            setProdutoSelecionadoId(proximo?Number(proximo.id):null);
+          }else setMatriz(await obterMatrizComparacaoProdutoPim(produtoSelecionadoId));
+        }catch{setErro('A operação foi gravada, mas a tela não conseguiu atualizar os dados. Clique em Atualizar para recarregar.');}
+      }}/>}
+      {vinculoRapido && <div className="pimMatrizModalBackdrop" role="presentation" onMouseDown={(evento) => { if (evento.target === evento.currentTarget) fecharVinculoRapido(); }}>
+        <form className="pimMatrizModal pimVinculoRapidoModal" role="dialog" aria-modal="true" aria-label="Vincular atributo do concorrente" onSubmit={salvarVinculoRapido} onKeyDown={(evento) => { if (evento.key === 'Escape') { evento.stopPropagation(); fecharVinculoRapido(); } }}>
+          <header><div><span>{String(fonteVinculoRapido?.nome ?? 'Concorrente')}</span><h3>Vincular atributo</h3></div><button type="button" className="ghost" title="Fechar" aria-label="Fechar vínculo" disabled={salvandoVinculoRapido} onClick={fecharVinculoRapido}><X size={16} /></button></header>
+          <div className="pimVinculoRapidoCampos">
+            <div><small>Atributo da linha</small><strong>{vinculoRapido.nome}</strong><small>{vinculoRapido.codigo}</small></div>
+            <label>Buscar campo<input autoFocus type="search" value={buscaVinculoRapido} onChange={(evento) => setBuscaVinculoRapido(evento.target.value)} placeholder="Nome ou valor encontrado" /></label>
+            <label>Campo do concorrente<select required value={origemVinculoRapido} disabled={salvandoVinculoRapido} onChange={(evento) => selecionarOrigemVinculoRapido(evento.target.value)}><option value="">Selecione o campo</option>{camposVinculoRapido.filter((campo) => String(campo.origem) === origemVinculoRapido || atendeBuscaLike(`${campo.origem} ${campo.valor}`, buscaVinculoRapido)).map((campo) => <option key={String(campo.origem)} value={String(campo.origem)}>{String(campo.origem)} — {String(campo.valor).slice(0, 100)}</option>)}</select></label>
+            {campoVinculoRapido && <div className="pimVinculoRapidoValor"><small>Valor encontrado</small><span>{String(campoVinculoRapido.valor)}</span></div>}
+            <fieldset className="pimVinculoDestinos" disabled={salvandoVinculoRapido}><legend>Nossos atributos · {destinosVinculoRapido.length} selecionados</legend>
+              <input type="search" aria-label="Buscar nossos atributos" placeholder="Buscar atributo por nome ou código" value={buscaDestinosVinculo} onChange={(evento) => setBuscaDestinosVinculo(evento.target.value)} />
+              <div>{atributosParaDePara.filter((atributo) => atendeBuscaLike(`${atributo.nome} ${atributo.codigo}`, buscaDestinosVinculo)).map((atributo) => { const codigo = String(atributo.codigo); return <label key={codigo}><input type="checkbox" checked={destinosVinculoRapido.includes(codigo)} onChange={(evento) => setDestinosVinculoRapido((atuais) => evento.target.checked ? [...atuais, codigo] : atuais.filter((item) => item !== codigo))} /><span>{String(atributo.nome ?? codigo)}<small>{codigo}</small></span></label>; })}</div>
+            </fieldset>
+            {camposVinculoRapido.length === 0 && <p>Nenhum campo com dados encontrado neste anúncio.</p>}
+            {erroVinculoRapido && <div className="alerta" role="alert">{erroVinculoRapido}</div>}
+          </div>
+          <footer className="pimMatrizModalRodape"><button type="button" className="ghost" disabled={salvandoVinculoRapido} onClick={fecharVinculoRapido}>Cancelar</button><button type="submit" className="primary" disabled={!campoVinculoRapido || !destinosVinculoRapido.length || salvandoVinculoRapido}>{salvandoVinculoRapido ? 'Salvando...' : 'Salvar vínculo'}</button></footer>
+        </form>
+      </div>}
       {modalMidia && <div className="pimMatrizModalBackdrop" role="presentation" onMouseDown={(evento) => { if (evento.target === evento.currentTarget) fecharModalMidia(); }}>
         <section className="pimMatrizModal pimMatrizModalMidia" role="dialog" aria-modal="true" aria-label={modalMidia === 'IMAGEM' ? 'Imagens encontradas' : 'Manuais encontrados'}>
           <header><div><span>{modalMidia === 'IMAGEM' ? 'Imagens do produto' : 'Documentos do produto'}</span><h3>{modalMidia === 'IMAGEM' ? 'Imagens encontradas' : 'Manuais encontrados'}</h3><p>Filtre por concorrente, revise a origem e selecione um ou mais materiais para usar no anúncio.</p></div><button type="button" className="ghost pimMatrizFecharModal" onClick={fecharModalMidia} disabled={salvandoMidia}><X size={17} /></button></header>
-          <div className="pimMatrizMidiaFiltros"><label>Concorrente<select value={filtroMidiaFonte} onChange={(e) => setFiltroMidiaFonte(e.target.value)}><option value="TODAS">Todos os concorrentes</option>{fontesMidia.map((fonte) => <option key={fonte.codigo} value={fonte.codigo}>{fonte.nome}</option>)}</select></label><div><strong>{midiasMarcadas.length} selecionado(s)</strong><button type="button" className="ghost" onClick={() => setMidiasMarcadas(midiaVisiveisModal.map((item) => String(item.url)))}>Selecionar visíveis</button><button type="button" className="ghost" onClick={() => setMidiasMarcadas([])}>Limpar seleção</button></div></div>
-          <div className="pimMatrizMidiaLista">{midiaVisiveisModal.map((candidato) => <div key={`${String(candidato.tipo)}-${String(candidato.url)}`} className={`pimMatrizMidiaItem${midiaSelecionada?.url === candidato.url ? ' selecionado' : ''}`}><label className="pimMatrizMidiaCheck"><input type="checkbox" checked={midiasMarcadas.includes(String(candidato.url))} onChange={() => alternarMidiaMarcada(candidato)} /><span>{String(candidato.fonte_nome ?? 'Fonte')}</span><strong>{String(candidato.url)}</strong><small>{candidato.status === 'ESCOLHIDO' ? 'Já escolhido para este produto' : 'Pendente de escolha'}</small></label><button type="button" className="ghost" onClick={() => setMidiaSelecionada(candidato)}>Ver</button></div>)}{midiaVisiveisModal.length === 0 && <div className="pimMatrizMidiaVazio">Nenhum material deste tipo foi encontrado para o filtro selecionado.</div>}</div>
-          {midiaSelecionada && <div className="pimMatrizMidiaPreview"><div className="pimMatrizMidiaPreviewCabecalho"><div><span>Prévia</span><strong>{String(midiaSelecionada.fonte_nome ?? 'Fonte concorrente')}</strong></div><small>{String(midiaSelecionada.url)}</small></div>{midiaSelecionada.tipo === 'IMAGEM' ? <img src={String(midiaSelecionada.url)} alt={String(produtoSelecionado?.nome_comercial ?? 'Imagem do produto')} /> : <iframe title="Manual encontrado" src={String(midiaSelecionada.url)} />}</div>}
+          {matriz?.revisao_bloqueada&&<div className="alerta">Cadastro revisado: seleção de materiais bloqueada. Use Reabrir revisão para alterar.</div>}
+          <div className="pimMatrizMidiaFiltros"><label>Concorrente<select value={filtroMidiaFonte} onChange={(e) => setFiltroMidiaFonte(e.target.value)}><option value="TODAS">Todos os concorrentes</option>{fontesMidia.map((fonte) => <option key={fonte.codigo} value={fonte.codigo}>{fonte.nome}</option>)}</select></label><div><strong>{midiasMarcadas.length} selecionado(s)</strong><button type="button" className="ghost" disabled={Boolean(matriz?.revisao_bloqueada)} onClick={() => setMidiasMarcadas(midiaVisiveisModal.map((item) => String(item.url)))}>Selecionar visíveis</button><button type="button" className="ghost" disabled={Boolean(matriz?.revisao_bloqueada)} onClick={() => setMidiasMarcadas([])}>Limpar seleção</button></div></div>
+          <div className="pimMatrizMidiaLista pimGaleriaMateriais">{midiaVisiveisModal.map((candidato,i) => <article key={`${String(candidato.tipo)}-${String(candidato.url)}`} className={midiasMarcadas.includes(String(candidato.url))?'marcado':''}><button type="button" className="pimMaterialMiniatura" aria-label={`Ampliar ${modalMidia==='IMAGEM'?'imagem':'documento'} ${i+1}`} onClick={()=>setMidiaSelecionada(candidato)}><MiniaturaMaterialPim material={candidato}/></button><label><input type="checkbox" disabled={Boolean(matriz?.revisao_bloqueada)} checked={midiasMarcadas.includes(String(candidato.url))} onChange={()=>alternarMidiaMarcada(candidato)}/>{modalMidia==='IMAGEM'?'Imagem':'Documento'} {i+1} · {String(candidato.fonte_nome??'Cadastro')}</label><small>{candidato.status==='ESCOLHIDO'?'Já escolhido':'Disponível para seleção'}</small></article>)}{midiaVisiveisModal.length === 0 && <div className="pimMatrizMidiaVazio">Nenhum material deste tipo foi encontrado para o filtro selecionado.</div>}</div>
+          {midiaSelecionada&&<ModalMaterialPim material={midiaSelecionada} fechar={()=>setMidiaSelecionada(null)} baixar={baixarMidia} imprimir={imprimirMidia}/>}
           <footer className="pimMatrizModalRodape"><button type="button" className="ghost" onClick={fecharModalMidia} disabled={salvandoMidia}>Fechar</button>{midiaSelecionada && <><button type="button" className="ghost" onClick={() => baixarMidia(midiaSelecionada)}><Download size={15} />Baixar</button><button type="button" className="ghost" onClick={() => imprimirMidia(midiaSelecionada)}><Printer size={15} />Imprimir</button></>}{midiasMarcadas.length > 0 && <button type="button" className="primary" onClick={aprovarMidiasSelecionadas} disabled={salvandoMidia}>{salvandoMidia ? 'Gravando...' : `Usar ${midiasMarcadas.length} material(is)`}</button>}</footer>
         </section>
       </div>}
@@ -3242,7 +3522,7 @@ export function ComparacaoConcorrentesPim() {
           <header><div><span><RefreshCw size={15} /> Atualização cadastral</span><h3>Enriquecimento cadastral</h3><p>Selecione somente concorrentes com cobertura verde ou parcial/amarela. Os concorrentes sem nenhuma correspondência ficam ocultos.</p></div><button type="button" className="ghost pimMatrizFecharModal" onClick={fecharEnriquecimento} disabled={carregandoFonte}><X size={17} /></button></header>
           <div className="pimEnriquecimentoContexto"><strong>{String(produtoSelecionado?.nome_comercial ?? produtoSelecionado?.modelo ?? 'Conjunto selecionado')}</strong><span>Modelo: {String(produtoSelecionado?.modelo ?? produtoSelecionado?.codigo_fabricante ?? 'Não informado')}</span></div>
           {erroEnriquecimento && <div className="alerta">{erroEnriquecimento}</div>}
-          {fontesElegiveisEnriquecimento.length > 0 ? <div className="pimEnriquecimentoLista">{fontesElegiveisEnriquecimento.map((fonte) => { const fonteId = Number(fonte.id); const coberturaFonte = coberturaSelecionada.fontes.find((item) => Number(item.fonte.id) === fonteId); const selecionada = fontesEnriquecimento.includes(fonteId); const status = coberturaFonte?.status === 'verde' ? 'Verde' : 'Parcial/amarela'; return <label key={String(fonte.id)} className={`pimEnriquecimentoFonte${selecionada ? ' selecionada' : ''}`}><input type="checkbox" checked={selecionada} onChange={(e) => setFontesEnriquecimento((atual) => e.target.checked ? Array.from(new Set([...atual, fonteId])) : atual.filter((id) => id !== fonteId))} disabled={carregandoFonte} /><span><strong>{String(fonte.nome)}</strong><small>{status} · {urlDaFonteProduto(fonte) ? 'Anúncio específico salvo' : 'Buscar pelo Modelo'}</small></span></label>; })}</div> : <div className="pimDeParaVazio">Nenhum concorrente verde ou parcial/amarelo está disponível para este Conjunto.</div>}
+          {fontesElegiveisEnriquecimento.length > 0 ? <div className="pimEnriquecimentoLista">{fontesElegiveisEnriquecimento.map((fonte) => { const fonteId = Number(fonte.id); const coberturaFonte = coberturaSelecionada.fontes.find((item) => Number(item.fonte.id) === fonteId); const selecionada = fontesEnriquecimento.includes(fonteId); const status = coberturaFonte?.vinculoManual && !coberturaFonte.encontrados.length ? 'Vínculo manual' : coberturaFonte?.status === 'verde' ? 'Verde' : 'Parcial/amarela'; return <label key={String(fonte.id)} className={`pimEnriquecimentoFonte${selecionada ? ' selecionada' : ''}`}><input type="checkbox" checked={selecionada} onChange={(e) => setFontesEnriquecimento((atual) => e.target.checked ? Array.from(new Set([...atual, fonteId])) : atual.filter((id) => id !== fonteId))} disabled={carregandoFonte} /><span><strong>{String(fonte.nome)}</strong><small>{status} · {urlDaFonteProduto(fonte) ? 'Anúncio específico salvo' : 'Buscar pelo Modelo'}</small></span></label>; })}</div> : <div className="pimDeParaVazio">Nenhum concorrente verde ou parcial/amarelo está disponível para este Conjunto.</div>}
           {progressoEnriquecimento.total > 0 && <div className="pimMatrizProgresso"><div><span>Atualizando concorrentes</span><strong>{progressoEnriquecimento.atual}/{progressoEnriquecimento.total}</strong></div><progress value={progressoEnriquecimento.atual} max={progressoEnriquecimento.total} /></div>}
           <footer className="pimMatrizModalRodape"><button type="button" className="ghost" onClick={fecharEnriquecimento} disabled={carregandoFonte}>Cancelar</button><button type="button" className="primary" onClick={executarEnriquecimento} disabled={carregandoFonte || fontesEnriquecimento.length === 0}>{carregandoFonte ? <><RefreshCw size={15} className="pimGirando" />Atualizando...</> : <><RefreshCw size={15} />Buscar dados atualizados</>}</button></footer>
         </section>

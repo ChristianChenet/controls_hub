@@ -1,0 +1,9 @@
+import {readFile,writeFile} from 'node:fs/promises';
+import {randomUUID,randomInt} from 'node:crypto';
+import assert from 'node:assert/strict';
+for(const l of (await readFile(new URL('../.env',import.meta.url),'utf8')).split(/\r?\n/)){const m=l.match(/^([A-Z_][A-Z0-9_]*)=(.*)$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2].trim().replace(/^['"]|['"]$/g,'');}
+process.env.BANCO_URL??=process.env.DATABASE_URL;
+const {banco}=await import('../apps/backend/dist/banco/conexao.js'),{default:sql}=await import('../node_modules/mssql/index.js');
+const {abrirDecisIdentificacao,produtoDecis,codigoDecis,pesquisarProdutosIdentificacao,gravarCodigosDecis,dadosVinculo}=await import('../apps/backend/dist/modulos/logistica/identificacaoDecis.js');
+const {buscarMovimentoIdentificacao,completarMovimentoIdentificacao}=await import('../apps/backend/dist/modulos/logistica/movimentacaoIdentificacao.js');
+let a;try{a=await abrirDecisIdentificacao(1);console.log('CAMPO',JSON.stringify((await a.pool.request().query("SELECT c.name,t.name AS tipo,c.max_length,c.is_nullable FROM sys.columns c JOIN sys.types t ON t.user_type_id=c.user_type_id WHERE c.object_id=OBJECT_ID('dbo.CECODIGOBARRAS') AND c.name='REFERENCIA'")).recordset));console.log('SERIES',JSON.stringify((await a.pool.request().query("SELECT EMPRESA,ITEM,CODIGOBARRAS,FlagTipo,REFERENCIA,DataHoraAlteracao FROM dbo.CECODIGOBARRAS WHERE EMPRESA=1 AND (CODIGOBARRAS IN ('S1626B21467141','032WPXCYC22167') OR REFERENCIA IN ('079992900000000000028405','079992900000000000028404'))")).recordset));console.log('HUB',JSON.stringify((await banco.query('SELECT id,epc,numero_serie,ean,codigo_produto,status FROM logistica_identificacoes_wms WHERE empresa_id=1')).rows));}catch(e){console.error(e.message);process.exitCode=1;}finally{if(a)await a.pool.close();await banco.end();}

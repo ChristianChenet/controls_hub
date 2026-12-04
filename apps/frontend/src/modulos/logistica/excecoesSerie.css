@@ -1,0 +1,12 @@
+.excecoesSerie .apPainel { margin-top: 1rem; }
+.excecoesSerieLista { list-style: none; padding: 0; margin: 0; }
+.excecoesSerieLista li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem; padding: .8rem 0; }
+.excecoesSerieLista li + li { border-top: 1px solid #d7e4e9; }
+.excecoesSerieLista li > div { display: flex; flex-wrap: wrap; gap: .45rem; }
+.excecoesSerieBarra { display: flex; align-items: end; flex-wrap: wrap; gap: .65rem; margin-bottom: .8rem; }
+.excecoesSerieBarra label { flex: 1 1 16rem; display: grid; gap: .45rem; font-weight: 650; }
+.excecoesSerieBarra input { box-sizing: border-box; width: 100%; min-height: 44px; padding: .7rem; border: 1px solid #c6d9e3; border-radius: .6rem; font-size: 16px; }
+.excecoesSerieLista .excecaoProdutoDados { display: grid; gap: .25rem; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.excecaoProdutoDados small { color: #456477; }
+.excecaoProdutoOpcao { display: flex; align-items: center; gap: .65rem; width: 100%; min-height: 44px; cursor: pointer; }
+.excecaoProdutoOpcao input { flex: none; accent-color: #147b5f; }

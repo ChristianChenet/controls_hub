@@ -16,7 +16,7 @@
 html,
 body {
   overflow-x: hidden;
-  overscroll-behavior: none;
+  overscroll-behavior: auto;
   touch-action: pan-y;
 }
 
@@ -424,6 +424,16 @@ textarea {
   color: #1e40af;
 }
 
+.frotaChip.romaneio {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+.frotaChip.pedido {
+  background: #e0f2fe;
+  color: #075985;
+}
+
 .frotaChip.neutro {
   background: #eef2f7;
   color: #475569;
@@ -432,6 +442,22 @@ textarea {
 .frotaChip.perigo {
   background: #fee4e2;
   color: #b42318;
+}
+
+.logisticaColuna-id {
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+}
+
+.logisticaColuna-status_transmissao,
+.logisticaColuna-situacao_mdfe {
+  min-width: 155px;
+}
+
+.logisticaColuna-criado_em {
+  min-width: 118px;
+  width: 118px;
 }
 
 button.ghost.perigo,
@@ -2229,11 +2255,11 @@ button.miniBotao.perigo {
 }
 
 .appShell.compacta .marca div,
-.appShell.compacta nav button {
+.appShell.compacta aside nav :is(button, a.menuLink) {
   font-size: 0;
 }
 
-.appShell.compacta nav button {
+.appShell.compacta aside nav :is(button, a.menuLink) {
   justify-content: center;
 }
 
@@ -2278,7 +2304,7 @@ nav {
   border-top: 1px solid #132033;
 }
 
-nav button {
+nav :is(button, a.menuLink) {
   justify-content: flex-start;
   min-height: 36px;
   border-color: transparent;
@@ -2286,14 +2312,14 @@ nav button {
   color: #98a2b3;
 }
 
-nav button:hover,
-nav button.active {
+nav :is(button, a.menuLink):hover,
+nav :is(button, a.menuLink).active {
   border-color: rgba(103, 255, 61, .10);
   background: var(--nav-soft);
   color: #f8fafc;
 }
 
-nav button.active {
+nav :is(button, a.menuLink).active {
   color: var(--verde);
 }
 
@@ -2311,6 +2337,14 @@ main {
   background:
     linear-gradient(180deg, rgba(244, 246, 249, .95), rgba(244, 246, 249, .985)),
     url("/brand/fundo-control-s.png") center top / cover fixed no-repeat;
+}
+
+.appShell > main.mainLogistica {
+  height: 100vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: auto;
+  scrollbar-gutter: stable;
 }
 
 .topbar {
@@ -2354,6 +2388,118 @@ main {
 
 .tabelaWrap table {
   table-layout: fixed;
+}
+
+.acoesTabelaConfiguravel {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.seletorColunasTabela {
+  position: relative;
+}
+
+.seletorColunasTabela > .ghost {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.menuColunasTabela {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  width: min(340px, 84vw);
+  max-height: 440px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid #cbd8e2;
+  border-radius: 7px;
+  background: #fff;
+  box-shadow: 0 18px 45px rgba(16, 34, 50, .2);
+}
+
+.menuColunasTabela header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 4px 8px;
+  border-bottom: 1px solid #e5ebef;
+}
+
+.menuColunasTabela header button {
+  border: 0;
+  color: #087a4d;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.menuColunasTabela label {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  padding: 7px 5px;
+  color: #344256;
+  font-size: 12px;
+}
+
+.colunaConfiguravel {
+  overflow: visible;
+  position: relative;
+  padding-right: 30px !important;
+}
+
+.colunaConfiguravel > span:first-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ocultarColunaTabela {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 3px;
+  color: #738092;
+  background: transparent;
+  font-size: 16px;
+  line-height: 16px;
+}
+
+.ocultarColunaTabela:hover {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.redimensionarColunaTabela {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+}
+
+.redimensionarColunaTabela:hover::after {
+  position: absolute;
+  top: 5px;
+  right: 3px;
+  bottom: 5px;
+  width: 2px;
+  content: '';
+  background: #16a05d;
 }
 
 .pimThRedimensionavel {
@@ -2777,6 +2923,61 @@ tbody tr:hover {
   padding: 16px 18px;
 }
 
+.permissoesAbas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+  gap: 6px;
+  overflow: visible;
+  padding: 10px 18px 0;
+  border-top: 1px solid var(--linha);
+}
+
+.permissoesAbas button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 7px 9px;
+  border: 1px solid var(--linha);
+  border-radius: 8px 8px 0 0;
+  background: #f8fafc;
+  color: var(--texto);
+  font-weight: 900;
+  font-size: 12px;
+  line-height: 1.08;
+  text-align: center;
+  white-space: normal;
+}
+
+.permissoesAbas button span {
+  overflow-wrap: anywhere;
+}
+
+.permissoesAbas button.active {
+  border-color: rgba(46, 230, 111, .42);
+  border-bottom-color: #fff;
+  background: #fff;
+  color: var(--verde-escuro);
+  box-shadow: 0 -8px 20px rgba(15, 23, 42, .06);
+}
+
+.permissoesAbas small {
+  flex: 0 0 auto;
+  min-width: 24px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, .08);
+  color: var(--muted);
+  text-align: center;
+  font-size: 10px;
+}
+
+.permissoesAbas button.active small {
+  background: rgba(46, 230, 111, .16);
+  color: var(--verde-escuro);
+}
+
 .permissoesGrid label {
   display: grid;
   grid-template-columns: 20px 1fr;
@@ -2982,6 +3183,353 @@ h2 {
   font-weight: 700;
 }
 
+.motoristasFrotaTela {
+  overflow: hidden;
+}
+
+.motoristasResumo {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 18px 20px 0;
+}
+
+.motoristasResumo > div {
+  background: linear-gradient(145deg, #f8fbff, #fff);
+  border: 1px solid #dce6f0;
+  border-radius: 10px;
+  display: grid;
+  gap: 4px;
+  padding: 13px 15px;
+}
+
+.motoristasResumo > div.prioridade {
+  background: linear-gradient(145deg, #eef9ff, #f8fdff);
+  border-color: #a7d9ee;
+}
+
+.motoristasResumo span {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+}
+
+.motoristasResumo strong {
+  color: #102a43;
+  font-size: 23px;
+}
+
+.motoristasFiltros {
+  align-items: end;
+  background: #f8fbfe;
+  border: 1px solid #dce6f0;
+  border-radius: 10px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(260px, 1.6fr) repeat(4, minmax(130px, 1fr)) auto;
+  margin: 14px 20px;
+  padding: 12px;
+}
+
+.motoristasFiltros label {
+  color: #52657a;
+  display: grid;
+  font-size: 11px;
+  font-weight: 800;
+  gap: 5px;
+  text-transform: uppercase;
+}
+
+.motoristasFiltros input,
+.motoristasFiltros select,
+.motoristasResultado select {
+  background: #fff;
+  border: 1px solid #cbd8e6;
+  border-radius: 7px;
+  color: #172033;
+  min-height: 38px;
+  padding: 7px 9px;
+  width: 100%;
+}
+
+.motoristasBusca > div {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #cbd8e6;
+  border-radius: 7px;
+  display: flex;
+  gap: 7px;
+  padding: 0 10px;
+}
+
+.motoristasBusca > div:focus-within {
+  border-color: #168aad;
+  box-shadow: 0 0 0 3px rgba(22, 138, 173, .12);
+}
+
+.motoristasBusca > div input {
+  border: 0;
+  outline: 0;
+  padding-inline: 0;
+}
+
+.motoristasFiltros .limparFiltros {
+  min-height: 38px;
+  white-space: nowrap;
+}
+
+.motoristasResultado,
+.motoristasPaginacao {
+  align-items: center;
+  color: #64748b;
+  display: flex;
+  font-size: 12px;
+  font-weight: 750;
+  justify-content: space-between;
+  margin: 0 20px 10px;
+}
+
+.motoristasResultado label {
+  align-items: center;
+  display: flex;
+  gap: 7px;
+}
+
+.motoristasResultado select {
+  min-height: 32px;
+  width: 68px;
+}
+
+.motoristasTabelaWrap {
+  margin-inline: 20px;
+}
+
+.motoristasTabela {
+  min-width: 1220px;
+}
+
+.motoristaIdentidade {
+  display: grid;
+  gap: 3px;
+  min-width: 190px;
+}
+
+.motoristaIdentidade span {
+  color: #718096;
+  font-size: 11px;
+}
+
+.motoristaBooleano {
+  background: #f1f5f9;
+  border: 1px solid #d7e0e9;
+  border-radius: 999px;
+  color: #667085;
+  display: inline-flex;
+  font-size: 10px;
+  font-weight: 900;
+  justify-content: center;
+  min-width: 42px;
+  padding: 4px 8px;
+  text-transform: uppercase;
+}
+
+.motoristaBooleano.sim {
+  background: #ecfdf3;
+  border-color: #abefc6;
+  color: #067647;
+}
+
+.motoristaBooleano.sim.destaque {
+  background: #e8f7fc;
+  border-color: #89d0e8;
+  color: #086985;
+}
+
+.motoristasAcoes {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.motoristasAcoes .perigo {
+  color: #b42318;
+}
+
+.motoristasVazio {
+  color: #667085;
+  padding: 34px !important;
+  text-align: center;
+}
+
+.motoristasPaginacao {
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.motoristaModal {
+  gap: 0;
+  max-height: 92vh;
+  max-width: 1040px;
+  overflow: hidden;
+  padding: 0;
+  width: min(1040px, 100%);
+}
+
+.motoristaModal .frotaModalDetalheHeader {
+  align-items: flex-start;
+  background: linear-gradient(135deg, #f7fbfe, #fff);
+  border-bottom: 1px solid #e1e9f0;
+  display: flex;
+  justify-content: space-between;
+  padding: 18px 20px;
+}
+
+.motoristaModal .frotaModalDetalheHeader span {
+  color: #168aad;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+
+.motoristaModal .frotaModalDetalheHeader h3 {
+  margin: 3px 0;
+}
+
+.motoristaModal .frotaModalDetalheHeader p {
+  color: #64748b;
+  margin: 0;
+}
+
+.motoristaModalConteudo {
+  display: grid;
+  gap: 14px;
+  overflow: auto;
+  padding: 16px 20px;
+}
+
+.motoristaModalConteudo fieldset {
+  border: 1px solid #dce6f0;
+  border-radius: 10px;
+  margin: 0;
+  padding: 14px;
+}
+
+.motoristaModalConteudo legend {
+  color: #1f5470;
+  font-size: 12px;
+  font-weight: 900;
+  padding: 0 7px;
+  text-transform: uppercase;
+}
+
+.motoristaGradeFormulario {
+  display: grid;
+  gap: 13px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.motoristaGradeFormulario .campoAmplo {
+  grid-column: span 2;
+}
+
+.motoristaModal label > span:first-child {
+  color: #344054;
+}
+
+.motoristaModal input:not([type='checkbox']),
+.motoristaModal select {
+  background: #fff;
+  border: 1px solid #cbd8e6;
+  border-radius: 8px;
+  color: #172033;
+  font-size: 13px;
+  min-height: 40px;
+  padding: 8px 10px;
+  width: 100%;
+}
+
+.motoristaModal input:focus,
+.motoristaModal select:focus {
+  border-color: #168aad;
+  box-shadow: 0 0 0 3px rgba(22, 138, 173, .12);
+  outline: 0;
+}
+
+.motoristaModal .motoristaOpcao {
+  align-items: flex-start;
+  background: #f8fafc;
+  border: 1px solid #dce6f0;
+  border-radius: 9px;
+  display: flex;
+  gap: 10px;
+  min-height: 76px;
+  padding: 12px;
+  text-transform: none;
+}
+
+.motoristaModal .motoristaOpcaoDestaque {
+  background: #eef9fd;
+  border-color: #94d3e8;
+  grid-column: span 2;
+}
+
+.motoristaOpcao input {
+  accent-color: #168aad;
+  height: 17px;
+  margin-top: 2px;
+  width: 17px;
+}
+
+.motoristaOpcao span {
+  display: grid;
+  gap: 4px;
+}
+
+.motoristaOpcao strong {
+  color: #203047;
+  font-size: 12px;
+}
+
+.motoristaOpcao small {
+  color: #667085;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.motoristaAlerta {
+  margin: 0;
+}
+
+.motoristaModalRodape {
+  align-items: center;
+  background: #f8fafc;
+  border-top: 1px solid #e1e9f0;
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  padding: 14px 20px;
+}
+
+@media (max-width: 1050px) {
+  .motoristasFiltros { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .motoristasBusca { grid-column: span 2; }
+}
+
+@media (max-width: 700px) {
+  .motoristasResumo { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-inline: 12px; }
+  .motoristasFiltros { grid-template-columns: 1fr; margin-inline: 12px; }
+  .motoristasBusca { grid-column: auto; }
+  .motoristasTabelaWrap { margin-inline: 12px; }
+  .motoristaGradeFormulario { grid-template-columns: 1fr; }
+  .motoristaGradeFormulario .campoAmplo,
+  .motoristaModal .motoristaOpcaoDestaque { grid-column: auto; }
+  .frotaModalOverlay { padding: 10px; }
+}
+
 .frotaModalAviso {
   max-width: 520px;
 }
@@ -3092,6 +3640,133 @@ h2 {
   min-width: 120px;
 }
 
+.dashboardFiltros .filtroMultiSelecao {
+  flex: 1 1 160px;
+  min-width: 145px;
+  position: relative;
+}
+
+.filtroMultiSelecao summary {
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  color: #334155;
+  cursor: pointer;
+  display: flex;
+  font-size: 12px;
+  font-weight: 750;
+  height: 38px;
+  list-style: none;
+  overflow: hidden;
+  padding: 0 30px 0 11px;
+  position: relative;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filtroMultiSelecao summary::-webkit-details-marker {
+  display: none;
+}
+
+.filtroMultiSelecao summary::after {
+  border-bottom: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid #64748b;
+  content: '';
+  position: absolute;
+  right: 11px;
+  top: 16px;
+}
+
+.filtroMultiSelecao[open] summary {
+  border-color: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, .12);
+}
+
+.filtroMultiSelecaoMenu {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 18px 45px rgba(15, 23, 42, .18);
+  left: 0;
+  min-width: 250px;
+  padding: 10px;
+  position: absolute;
+  top: calc(100% + 5px);
+  z-index: 30;
+}
+
+.filtroMultiSelecaoMenu header {
+  align-items: center;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 3px 8px;
+}
+
+.filtroMultiSelecaoMenu header strong {
+  color: #0f172a;
+  font-size: 12px;
+}
+
+.filtroMultiSelecaoMenu header button {
+  background: transparent;
+  border: 0;
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 850;
+  min-height: 0;
+  padding: 3px;
+}
+
+.filtroMultiSelecaoMenu > div {
+  display: grid;
+  gap: 2px;
+  max-height: 275px;
+  overflow: auto;
+  padding-top: 7px;
+}
+
+.filtroMultiSelecaoMenu footer {
+  border-top: 1px solid #e2e8f0;
+  margin-top: 7px;
+  padding-top: 8px;
+}
+
+.filtroMultiSelecaoMenu footer button {
+  background: #052e16;
+  border: 1px solid #052e16;
+  border-radius: 6px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 850;
+  min-height: 32px;
+  width: 100%;
+}
+
+.filtroMultiSelecaoMenu label {
+  align-items: center;
+  border-radius: 5px;
+  color: #334155;
+  cursor: pointer;
+  display: flex;
+  font-size: 12px;
+  gap: 8px;
+  padding: 7px 8px;
+}
+
+.filtroMultiSelecaoMenu label:hover {
+  background: #f0fdf4;
+}
+
+.filtroMultiSelecaoMenu label input {
+  flex: 0 0 auto;
+  min-height: auto;
+  min-width: 0;
+}
+
 .metricsDashboardExecutivo {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
@@ -3113,6 +3788,190 @@ h2 {
 
 .dashboardPainelLargo {
   grid-column: 1 / -1;
+}
+
+.dashboardPercentuaisGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.dashboardPercentualPainel {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, .08);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.dashboardAgrupamentoCabecalho {
+  align-items: flex-start;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  margin: -2px 0 10px;
+  padding-bottom: 13px;
+}
+
+.dashboardAgrupamentoCabecalho h3 {
+  color: #0f172a;
+  font-size: 16px;
+  margin: 5px 0 0;
+}
+
+.dashboardAgrupamentoCabecalho > strong {
+  background: #ecfdf3;
+  border: 1px solid #bbf7d0;
+  border-radius: 6px;
+  color: #166534;
+  flex: 0 0 auto;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+
+.dashboardPercentualUf .dashboardAgrupamentoCabecalho > strong {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.dashboardRankingPercentual {
+  display: grid;
+  gap: 5px;
+  max-height: 430px;
+  overflow: auto;
+  padding-right: 3px;
+}
+
+.dashboardRankingLinha {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #eef2f6;
+  border-radius: 0;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 28px minmax(125px, 1fr) minmax(90px, 1.2fr) 62px;
+  min-height: 48px;
+  padding: 7px 3px;
+  text-align: left;
+  width: 100%;
+}
+
+.dashboardRankingLinha:hover {
+  background: #f8fafc;
+}
+
+.dashboardRankingLinha:last-child {
+  border-bottom: 0;
+}
+
+.dashboardRankingLinha > b {
+  color: #94a3b8;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboardRankingLinha > div {
+  min-width: 0;
+}
+
+.dashboardRankingLinha > div strong {
+  color: #172033;
+  display: block;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboardRankingLinha > div small {
+  color: #64748b;
+  display: block;
+  font-size: 10px;
+  margin-top: 2px;
+}
+
+.dashboardRankingLinha > span {
+  background: #e2e8f0;
+  border-radius: 4px;
+  display: block;
+  height: 7px;
+  overflow: hidden;
+}
+
+.dashboardRankingLinha > span i {
+  background: #16a34a;
+  border-radius: inherit;
+  display: block;
+  height: 100%;
+}
+
+.dashboardPercentualUf .dashboardRankingLinha > span i {
+  background: #2563eb;
+}
+
+.dashboardRankingLinha > em {
+  color: #0f172a;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 900;
+  text-align: right;
+}
+
+.dashboardConferenciaPedidos {
+  min-width: 0;
+}
+
+.dashboardConferenciaPedidos table {
+  min-width: 980px;
+}
+
+.dashboardConferenciaAcoes {
+  align-items: center;
+  background: #f8fafc;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding: 11px 12px;
+}
+
+.dashboardConferenciaAcoes strong,
+.dashboardConferenciaAcoes small {
+  display: block;
+}
+
+.dashboardConferenciaAcoes strong {
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.dashboardConferenciaAcoes small {
+  color: #64748b;
+  margin-top: 3px;
+}
+
+@media (max-width: 1050px) {
+  .dashboardPercentuaisGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .dashboardRankingLinha {
+    grid-template-columns: 24px minmax(105px, 1fr) 56px;
+  }
+
+  .dashboardRankingLinha > span {
+    display: none;
+  }
 }
 
 .pillDivergencia {
@@ -7424,6 +8283,48 @@ h2 {
   z-index: 1;
 }
 
+.biTabelaWidget th,
+.biDetalheTabela th {
+  position: relative;
+}
+
+.biTabelaWidget th > span:first-child,
+.biDetalheTabela th > span:first-child {
+  display: block;
+  overflow: hidden;
+  padding-right: 7px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.biColunaRedimensionador {
+  bottom: 0;
+  cursor: col-resize;
+  position: absolute;
+  right: -3px;
+  top: 0;
+  touch-action: none;
+  width: 7px;
+  z-index: 4;
+}
+
+.biColunaRedimensionador::after {
+  background: transparent;
+  border-radius: 2px;
+  bottom: 18%;
+  content: '';
+  left: 3px;
+  position: absolute;
+  top: 18%;
+  transition: background-color .14s ease, box-shadow .14s ease;
+  width: 2px;
+}
+
+.biColunaRedimensionador:hover::after {
+  background: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, .12);
+}
+
 .biTabelaWidget td {
   border-bottom: 1px solid #edf2f7;
   color: #24324a;
@@ -7555,6 +8456,1781 @@ h2 {
 
   .biFiltroPainel {
     width: 100vw;
+  }
+}
+
+.biCorFonteControle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.biCorFonteControle label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Only configured widgets override legacy TV colors; detail modals keep their theme. */
+.biDashboardViewer .biWidget.biWidgetKPI.biWidgetCorFonte {
+  background: var(--bi-cor) !important;
+}
+
+:is(.biDashboardViewer, .biModoTv) .biWidget.biWidgetKPI.biWidgetCorFonte .biKpi :is(em, span, small) {
+  background: transparent !important;
+}
+
+:is(.biDashboardViewer, .biModoTv) .biWidget.biWidgetCorFonte,
+:is(.biDashboardViewer, .biModoTv) .biWidget.biWidgetCorFonte > header :is(span, h3, button),
+:is(.biDashboardViewer, .biModoTv) .biWidget.biWidgetCorFonte > .biWidgetConteudo :is(strong, em, span, small, b, p, th, td, .biTabelaGradeCabecalho, .biTabelaGradeCelula),
+:is(.biDashboardViewer, .biModoTv) .biWidget.biWidgetCorFonte > .biWidgetDetalheBotao {
+  color: var(--bi-cor-fonte) !important;
+}
+
+:is(.biDashboardViewer, .biModoTv) .biWidget.biWidgetCorFonte > .biWidgetConteudo svg text {
+  fill: var(--bi-cor-fonte) !important;
+}
+
+.menuGrupoModulo {
+  margin: 8px 0 4px;
+  border-left: 1px solid rgba(148, 163, 184, 0.22);
+  padding-left: 10px;
+}
+
+.menuGrupoModulo summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 10px;
+  color: #a9b7ca;
+  font-weight: 800;
+  font-size: 0.82rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.menuGrupoModulo summary svg {
+  color: #9fb1c7;
+  flex: 0 0 auto;
+}
+
+.menuGrupoModulo summary::-webkit-details-marker {
+  display: none;
+}
+
+.menuGrupoModulo summary::after {
+  content: '⌄';
+  color: #8292a8;
+  font-size: 0.8rem;
+  margin-left: auto;
+}
+
+.menuGrupoModulo[open] summary::after {
+  transform: rotate(180deg);
+}
+
+.menuGrupoModulo > div {
+  display: grid;
+  gap: 4px;
+}
+
+.appShell.compacta .menuGrupoModulo {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.appShell.compacta .menuGrupoModulo summary {
+  justify-content: center;
+  font-size: 0;
+  gap: 0;
+  padding-inline: 0;
+}
+
+.appShell.compacta .menuGrupoModulo summary::after {
+  display: none;
+}
+
+.biSubTela {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
+}
+
+.biCadastroAuxiliarForm,
+.biFiltrosFinanceiro {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin: 18px 0;
+  padding: 16px;
+  border: 1px solid #dbe5f0;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #ffffff, #f8fbff);
+}
+
+.biCadastroToolbar {
+  align-items: center;
+  background: #f8fbff;
+  border: 1px solid #dbe5f0;
+  border-radius: 14px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: auto minmax(220px, 1fr) auto;
+  margin: 16px 0;
+  padding: 10px 12px;
+}
+
+.biCadastroToolbar input {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  min-height: 38px;
+  padding: 8px 10px;
+}
+
+.biCadastroToolbar span {
+  color: #64748b;
+  font-size: 0.78rem;
+  font-weight: 850;
+}
+
+.biCadastroModal {
+  max-width: min(980px, calc(100vw - 34px));
+}
+
+.biCampo small {
+  margin-top: 5px;
+  color: #64748b;
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
+.biCheck {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #0f172a;
+  font-weight: 800;
+  font-size: 0.85rem;
+}
+
+.biCheck input {
+  width: 16px;
+  height: 16px;
+  accent-color: #16a34a;
+}
+
+.biHeaderAcoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.biResumoFinanceiro {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.biResumoFinanceiro article {
+  border: 1px solid #d9e5f2;
+  border-left: 3px solid #22c55e;
+  border-radius: 10px;
+  padding: 9px 10px;
+  background: linear-gradient(135deg, #ffffff 0%, #f8fbff 100%);
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.045);
+}
+
+.biResumoFinanceiro span {
+  display: block;
+  color: #64748b;
+  font-size: 0.66rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.biResumoFinanceiro strong {
+  display: block;
+  margin-top: 4px;
+  color: #061a3a;
+  font-size: 0.98rem;
+  letter-spacing: 0;
+}
+
+.biResumoFinanceiro article.biResumoVencido {
+  background: linear-gradient(135deg, #fff7f7 0%, #fff1f2 100%);
+  border-color: #fecaca;
+  border-left-color: #ef4444;
+}
+
+.biResumoFinanceiro article.biResumoVencido span {
+  color: #991b1b;
+}
+
+.biResumoFinanceiro article.biResumoVencido strong {
+  color: #dc2626;
+}
+
+.biAtualizacaoLinha {
+  align-items: center;
+  color: #64748b;
+  display: flex;
+  font-size: 0.78rem;
+  font-weight: 800;
+  justify-content: center;
+  margin: 8px auto 12px;
+  max-width: 100%;
+  text-align: center;
+}
+
+.biAtualizacaoLinha strong {
+  color: #0f172a;
+  margin-left: 6px;
+}
+
+.biGraficoVendedores {
+  background: #ffffff;
+  border: 1px solid #dbe5f0;
+  border-radius: 14px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.06);
+  padding: 12px;
+}
+
+.biAbasFinanceiro {
+  background: #eef4fb;
+  border: 1px solid #dbe5f0;
+  border-radius: 14px;
+  display: inline-flex;
+  gap: 4px;
+  margin: 2px 0 12px;
+  padding: 4px;
+}
+
+.biAbasFinanceiro button {
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: #475569;
+  cursor: pointer;
+  font-weight: 900;
+  min-height: 34px;
+  padding: 7px 18px;
+}
+
+.biAbasFinanceiro button.ativo {
+  background: #ffffff;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+
+.biGraficosFinanceiro {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+}
+
+.biGraficoVendedores header {
+  align-items: center;
+  border-bottom: 1px solid #edf2f7;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+}
+
+.biGraficoVendedores header span,
+.biGraficoVendedores article > span {
+  color: #64748b;
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.biGraficoVendedores header strong {
+  color: #0f172a;
+  display: block;
+  font-size: 0.95rem;
+  margin-top: 2px;
+}
+
+.biGraficoVendedores > div {
+  display: grid;
+  gap: 8px;
+}
+
+.biGraficoVendedores article {
+  display: grid;
+  gap: 5px;
+}
+
+.biBarraVendedor {
+  background: #edf2f7;
+  border-radius: 999px;
+  display: flex;
+  height: 12px;
+  overflow: hidden;
+}
+
+.biBarraInadimplencia {
+  background: #edf2f7;
+  border-radius: 999px;
+  height: 12px;
+  overflow: hidden;
+}
+
+.biBarraInadimplencia i {
+  background: linear-gradient(90deg, #f97316, #ef4444);
+  display: block;
+  height: 100%;
+  min-width: 2px;
+}
+
+.biBarraVendedor i,
+.biBarraVendedor b {
+  display: block;
+  min-width: 2px;
+}
+
+.biBarraVendedor i {
+  background: linear-gradient(90deg, #16a34a, #22c55e);
+}
+
+.biBarraVendedor b {
+  background: linear-gradient(90deg, #f97316, #ef4444);
+}
+
+.biGraficoVendedores small {
+  color: #64748b;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  gap: 12px;
+}
+
+.biGraficoVendedores small em,
+.biGraficoVendedores small strong {
+  font-style: normal;
+  font-weight: 850;
+}
+
+.biGraficoVendedores small em {
+  color: #15803d;
+}
+
+.biGraficoVendedores small strong {
+  color: #b91c1c;
+}
+
+.biFiltrosFinanceiro select[multiple] {
+  min-height: 96px;
+}
+
+.biFiltroOverlay {
+  align-items: stretch;
+  background: rgba(15, 23, 42, 0.42);
+  display: flex;
+  inset: 0;
+  justify-content: flex-end;
+  position: fixed;
+  z-index: 80;
+}
+
+.biFiltroLateral {
+  background: #ffffff;
+  box-shadow: -24px 0 55px rgba(15, 23, 42, 0.22);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100vh;
+  max-width: min(440px, 100vw);
+  width: 420px;
+}
+
+.biFiltroLateral > header {
+  align-items: center;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  padding: 18px 18px 14px;
+}
+
+.biFiltroLateral > header span {
+  color: #64748b;
+  font-size: 0.72rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.biFiltroLateral > header h3 {
+  color: #0f172a;
+  margin: 2px 0 0;
+}
+
+.biFiltroLateral > header button,
+.biEmailModal thead button,
+.biGradeFinanceiro th button {
+  background: #f8fafc;
+  border: 1px solid #dbe5f0;
+  border-radius: 8px;
+  color: #0f172a;
+  cursor: pointer;
+  font-weight: 850;
+}
+
+.biFiltrosCorpo {
+  min-height: 0;
+  overflow: auto;
+}
+
+.biFiltroLateral .biFiltrosFinanceiro {
+  background: #ffffff;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr;
+  margin: 0;
+  padding: 16px 18px;
+}
+
+.biFiltrosSalvosBox {
+  background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
+  border-bottom: 1px solid #e2e8f0;
+  display: grid;
+  gap: 10px;
+  padding: 14px 18px;
+}
+
+.biFiltrosSalvosBox label {
+  display: grid;
+  gap: 6px;
+}
+
+.biFiltrosSalvosBox label span {
+  color: #475569;
+  font-size: 0.72rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.biFiltrosSalvosBox input,
+.biFiltrosSalvosBox select {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  color: #0f172a;
+  font-weight: 750;
+  min-height: 38px;
+  padding: 8px 10px;
+}
+
+.biFiltrosSalvosAcoes {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 1fr 1fr;
+}
+
+.biFiltrosSalvosBox > button {
+  justify-content: center;
+}
+
+.biFiltroBuscaMultipla {
+  border: 1px solid #dbe5f0;
+  border-radius: 12px;
+  display: grid;
+  gap: 9px;
+  padding: 10px;
+}
+
+.biFiltroBuscaTopo {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.biFiltroBuscaTopo span {
+  color: #0f172a;
+  font-size: 0.78rem;
+  font-weight: 900;
+}
+
+.biFiltroBuscaTopo strong {
+  background: #e8f7ee;
+  border: 1px solid #bbf7d0;
+  border-radius: 999px;
+  color: #15803d;
+  font-size: 0.68rem;
+  font-weight: 950;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+
+.biFiltroBuscaMultipla > input {
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  min-height: 36px;
+  padding: 7px 9px;
+}
+
+.biFiltroBuscaLista {
+  display: grid;
+  gap: 6px;
+  max-height: 230px;
+  overflow: auto;
+  padding-right: 3px;
+}
+
+.biFiltroBuscaLista label {
+  align-items: flex-start;
+  background: #f8fbff;
+  border: 1px solid #dbe5f0;
+  border-radius: 10px;
+  cursor: pointer;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 8px;
+}
+
+.biFiltroBuscaLista label.selecionado {
+  background: #ecfdf3;
+  border-color: #86efac;
+}
+
+.biFiltroBuscaLista input {
+  accent-color: #16a34a;
+  height: 15px;
+  margin-top: 2px;
+  width: 15px;
+}
+
+.biFiltroBuscaLista span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.biFiltroBuscaLista b {
+  color: #0f172a;
+  font-size: 0.78rem;
+  font-weight: 900;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.biFiltroBuscaLista small,
+.biFiltroBuscaLista p {
+  color: #64748b;
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1.25;
+  margin: 0;
+}
+
+.biFiltroBuscaAcoes {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.biFiltroBuscaAcoes .ghost {
+  min-height: 30px;
+  padding: 6px 9px;
+}
+
+.biFiltroLateral > footer {
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  padding: 14px 18px;
+}
+
+.biColunasLateral {
+  width: 380px;
+}
+
+.biColunasLista {
+  display: grid;
+  gap: 8px;
+  overflow: auto;
+  padding: 16px 18px;
+}
+
+.biColunasAcoes {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.biColunaOpcao {
+  align-items: center;
+  background: #f8fbff;
+  border: 1px solid #dbe5f0;
+  border-radius: 10px;
+  color: #0f172a;
+  cursor: pointer;
+  display: flex;
+  gap: 9px;
+  min-height: 38px;
+  padding: 8px 10px;
+}
+
+.biColunaOpcao input {
+  accent-color: #16a34a;
+  height: 15px;
+  width: 15px;
+}
+
+.biColunaOpcao span {
+  font-size: 0.8rem;
+  font-weight: 850;
+}
+
+.biGridControles {
+  align-items: center;
+  background: #f8fbff;
+  border: 1px solid #dbe5f0;
+  border-radius: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  margin: 12px 0 8px;
+  padding: 8px 10px;
+}
+
+.biGridControles span,
+.biGridControles label {
+  color: #475569;
+  font-size: 0.78rem;
+  font-weight: 850;
+}
+
+.biGridControles label {
+  align-items: center;
+  display: flex;
+  gap: 7px;
+}
+
+.biGridControles select {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  min-height: 32px;
+  padding: 5px 8px;
+}
+
+.biGradeFinanceiro {
+  border: 1px solid #dbe5f0;
+  border-radius: 14px;
+  max-height: min(72vh, 780px);
+  max-width: 100%;
+  overflow: auto;
+}
+
+.biGradeFinanceiro table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.72rem;
+  min-width: max-content;
+  width: max-content;
+}
+
+.biGradeFinanceiro th {
+  background: #eef4fb;
+  border-bottom: 1px solid #d8e2ef;
+  color: #26364d;
+  padding: 7px 12px 7px 7px;
+  position: sticky;
+  text-align: left;
+  top: 0;
+  vertical-align: top;
+  z-index: 3;
+}
+
+.biGradeRolagemAcoes {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.biGradeRolagemAcoes button {
+  min-height: 32px;
+  padding: 6px 9px;
+}
+
+.biGradeCabecalho {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+
+.biGradeFinanceiro .biGradeTitulo {
+  background: transparent;
+  border: 0;
+  color: #26364d;
+  cursor: pointer;
+  flex: 1;
+  font-size: 0.68rem;
+  font-weight: 950;
+  min-height: 22px;
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.biGradeFinanceiro .biGradeOcultar {
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid #dbe5f0;
+  border-radius: 999px;
+  color: #64748b;
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: 0.86rem;
+  height: 20px;
+  justify-content: center;
+  line-height: 1;
+  opacity: 0;
+  padding: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+  width: 20px;
+}
+
+.biGradeFinanceiro th:hover .biGradeOcultar {
+  opacity: 1;
+}
+
+.biGradeFinanceiro .biGradeOcultar:hover {
+  color: #dc2626;
+}
+
+.biGradeFinanceiro th input {
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  min-height: 26px;
+  padding: 4px 6px;
+  width: 100%;
+}
+
+.biColunaResize {
+  bottom: 0;
+  cursor: col-resize;
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 8px;
+}
+
+.biColunaResize::after {
+  background: #bfdbfe;
+  bottom: 8px;
+  content: '';
+  opacity: 0;
+  position: absolute;
+  right: 3px;
+  top: 8px;
+  transition: opacity 0.15s ease;
+  width: 2px;
+}
+
+.biGradeFinanceiro th:hover .biColunaResize::after {
+  opacity: 1;
+}
+
+.biGradeFinanceiro td {
+  border-bottom: 1px solid #edf2f7;
+  color: #0f172a;
+  max-width: 420px;
+  padding: 8px 9px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.biGradeFinanceiro tbody tr:nth-child(even) {
+  background: #f8fafc;
+}
+
+.biPaginacaoFinanceiro {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.biPaginacaoFinanceiro span {
+  color: #475569;
+  font-size: 0.78rem;
+  font-weight: 850;
+}
+
+.biEmailModal {
+  left: 50%;
+  max-height: min(86vh, 820px);
+  max-width: min(1480px, calc(100vw - 72px));
+  position: fixed;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(1480px, calc(100vw - 72px));
+}
+
+.biEmailModal input {
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+
+.biEmailModal .biDetalheTabela {
+  max-height: min(58vh, 560px);
+  overflow: auto;
+}
+
+.biEmailModal table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.biEmailModal th:nth-child(1),
+.biEmailModal td:nth-child(1) {
+  width: 110px;
+}
+
+.biEmailModal th:nth-child(2),
+.biEmailModal td:nth-child(2) {
+  width: 360px;
+}
+
+.biEmailModal th:nth-child(4),
+.biEmailModal td:nth-child(4) {
+  text-align: right;
+  width: 110px;
+}
+
+.biEmailModal thead button {
+  min-height: 30px;
+  padding: 6px 8px;
+}
+
+.biBotaoPequeno {
+  min-height: 34px !important;
+  padding: 7px 10px !important;
+}
+
+.biCargaProgressiva {
+  align-items: center;
+  background: linear-gradient(135deg, #f8fbff, #ffffff);
+  border: 1px solid #dbe5f0;
+  border-radius: 12px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(220px, 1fr) minmax(180px, 2fr) auto;
+  margin: 8px 0 10px;
+  padding: 10px 12px;
+}
+
+.biCargaProgressiva span {
+  color: #64748b;
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.biCargaProgressiva strong {
+  color: #0f172a;
+  display: block;
+  font-size: 0.82rem;
+  margin-top: 2px;
+}
+
+.biCargaProgressiva progress {
+  accent-color: #22c55e;
+  height: 12px;
+  width: 100%;
+}
+
+.biGradeFinanceiro tbody tr {
+  cursor: pointer;
+}
+
+.biGradeFinanceiro tbody tr:hover {
+  background: #ecfdf5;
+}
+
+.biReceberDetalheModal {
+  width: min(620px, 100vw) !important;
+}
+
+.biReceberDetalheResumo {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.biReceberDetalheResumo article,
+.biReceberDetalheLista article {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+
+.biReceberDetalheResumo span,
+.biReceberDetalheLista span {
+  color: #64748b;
+  display: block;
+  font-size: 0.66rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.biReceberDetalheResumo strong,
+.biReceberDetalheLista strong {
+  color: #0f172a;
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 850;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.biReceberDetalheLista {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 1fr;
+  min-height: 0;
+  overflow: auto;
+}
+
+.biEmailOverlay {
+  align-items: center !important;
+  justify-items: center !important;
+  padding: 18px !important;
+}
+
+.biEmailOverlay .biEmailModal {
+  align-self: center !important;
+  border: 1px solid #d5dfeb !important;
+  border-radius: 16px !important;
+  box-shadow: 0 32px 90px rgba(15, 23, 42, .28) !important;
+  height: auto !important;
+  justify-self: center !important;
+  left: auto !important;
+  margin: 0 !important;
+  max-height: calc(100dvh - 42px) !important;
+  max-width: calc(100vw - 42px) !important;
+  position: relative !important;
+  top: auto !important;
+  transform: none !important;
+  width: min(1320px, calc(100vw - 42px)) !important;
+}
+
+.biEmailOverlay .biEmailModal .biDetalheTabela {
+  max-height: min(56vh, 520px) !important;
+}
+
+.biEmailOverlay .biEmailModal th:nth-child(3),
+.biEmailOverlay .biEmailModal td:nth-child(3) {
+  width: auto;
+}
+
+@media (max-width: 900px) {
+  .biResumoFinanceiro {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .biCargaProgressiva,
+  .biReceberDetalheResumo {
+    grid-template-columns: 1fr;
+  }
+
+  .biGraficosFinanceiro {
+    grid-template-columns: 1fr;
+  }
+
+  .biCadastroToolbar {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .biCadastroToolbar span {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Modulo Logistica */
+.logisticaLogoAsset {
+  background: linear-gradient(135deg, #e9f5ff, #eefdf4);
+}
+
+.logisticaLogoAsset img {
+  height: 58px;
+  object-fit: contain;
+  width: 58px;
+}
+
+.logisticaPainel {
+  display: grid;
+  gap: 16px;
+}
+
+.logisticaHero {
+  align-items: center;
+  background: linear-gradient(135deg, rgba(8, 24, 44, .96), rgba(13, 63, 143, .88));
+  border: 1px solid rgba(46, 230, 111, .22);
+  border-radius: 8px;
+  box-shadow: 0 18px 44px rgba(11, 31, 59, .18);
+  color: #fff;
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr) 120px auto;
+  overflow: hidden;
+  padding: 22px;
+}
+
+.logisticaHero span,
+.logisticaGridTopo span,
+.logisticaModalTopo span {
+  color: #2ee66f;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.logisticaHero h2,
+.logisticaGridTopo h3,
+.logisticaModalTopo h3 {
+  margin: 3px 0;
+}
+
+.logisticaHero p,
+.logisticaModalTopo p {
+  color: #dbeafe;
+  margin: 0;
+}
+
+.logisticaHeroTruck {
+  display: grid;
+  place-items: center;
+}
+
+.logisticaGridTopo {
+  padding: 16px 18px;
+}
+
+.logisticaGridTopo small {
+  color: #667085;
+}
+
+.logisticaFiltros {
+  border-top: 1px solid var(--linha);
+}
+
+.logisticaFiltrosLinha {
+  align-items: end;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 10px;
+  overflow-x: auto;
+}
+
+.logisticaFiltrosLinha label {
+  min-width: 160px;
+}
+
+.logisticaGauge {
+  align-items: center;
+  background: #f0f7ff;
+  border: 1px solid #cde3ff;
+  border-radius: 8px;
+  color: #0d3f8f;
+  display: inline-flex;
+  font-weight: 900;
+  gap: 8px;
+  justify-self: start;
+  padding: 10px 12px;
+}
+
+.logisticaAvisoModal {
+  align-items: center;
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  padding: 24px;
+  text-align: center;
+}
+
+.logisticaAvisoModal svg {
+  color: #0d3f8f;
+}
+
+.logisticaAvisoModal.sucesso svg {
+  color: #16a34a;
+}
+
+.logisticaAvisoModal.alerta svg,
+.logisticaAvisoModal.perigo svg {
+  color: #dc2626;
+}
+
+.logisticaAvisoModal p {
+  color: #0b1f3b;
+  font-size: 15px;
+  font-weight: 800;
+  margin: 0;
+}
+
+.logisticaAbas {
+  background: #eef5ff;
+  border: 1px solid #d7e2ee;
+  border-radius: 14px;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  padding: 8px;
+}
+
+.logisticaAbas button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  color: #476079;
+  cursor: pointer;
+  display: flex;
+  gap: 9px;
+  justify-content: center;
+  padding: 13px 14px;
+}
+
+.logisticaAbas button.ativo {
+  background: linear-gradient(135deg, #0b1f3b, #0d3f8f);
+  box-shadow: 0 14px 24px rgba(13, 63, 143, .24);
+  color: #fff;
+}
+
+.logisticaAbas strong {
+  background: rgba(255, 255, 255, .2);
+  border-radius: 999px;
+  min-width: 28px;
+  padding: 4px 8px;
+}
+
+.logisticaOperacaoAberta {
+  background:
+    radial-gradient(circle at top left, rgba(46, 230, 111, .13), transparent 34%),
+    linear-gradient(180deg, #ffffff, #f6faff);
+  border: 1px solid #d7e2ee;
+  border-radius: 18px;
+  box-shadow: 0 18px 40px rgba(16, 24, 39, .08);
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+}
+
+.logisticaOperacaoTopo {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.logisticaOperacaoTopo span {
+  color: #0d3f8f;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.logisticaOperacaoTopo h3 {
+  margin: 3px 0;
+}
+
+.logisticaOperacaoTopo small {
+  color: #667085;
+}
+
+.logisticaCardsGrid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+.logisticaCargaCard {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .96), rgba(248, 251, 255, .98)),
+    radial-gradient(circle at 20% 0%, rgba(46, 230, 111, .24), transparent 32%);
+  border: 1px solid #d7e2ee;
+  border-radius: 18px;
+  box-shadow: 0 18px 34px rgba(16, 24, 39, .1);
+  display: grid;
+  gap: 13px;
+  overflow: hidden;
+  padding: 16px;
+  position: relative;
+}
+
+.logisticaCargaCard::before {
+  background: linear-gradient(90deg, #2ee66f, #1d7bff, #0b1f3b);
+  content: "";
+  height: 4px;
+  left: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.logisticaCardMapa {
+  align-items: center;
+  background: #0b1f3b;
+  border-radius: 15px;
+  color: #fff;
+  display: grid;
+  gap: 9px;
+  grid-template-columns: auto minmax(42px, 1fr) auto;
+  padding: 13px;
+}
+
+.logisticaCardMapa span {
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .85) 0 10px, transparent 10px 18px);
+  border-radius: 999px;
+  height: 3px;
+}
+
+.logisticaCardMapa b {
+  color: #2ee66f;
+  font-size: 13px;
+}
+
+.logisticaCargaCard header,
+.logisticaCargaCard footer,
+.logisticaRota,
+.logisticaAcoesDetalhe {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.logisticaCargaCard header > div {
+  align-items: center;
+  color: #0b1f3b;
+  display: flex;
+  gap: 9px;
+}
+
+.logisticaCargaCard p {
+  color: #667085;
+  margin: 0;
+}
+
+.logisticaRota {
+  background: #eef5ff;
+  border-radius: 12px;
+  color: #0d3f8f;
+  padding: 12px;
+}
+
+.logisticaMiniMetricas,
+.logisticaResumoNota > div,
+.logisticaRevisao {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+.logisticaMiniMetricas .logisticaMetricaChave {
+  grid-column: span 2;
+}
+
+.logisticaMiniMetricas article,
+.logisticaResumoNota article,
+.logisticaRevisao article {
+  background: #fff;
+  border: 1px solid #e2eaf4;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.logisticaMiniMetricas small,
+.logisticaResumoNota span {
+  color: #667085;
+  display: block;
+  font-size: 11px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.logisticaModalBackdrop {
+  z-index: 140;
+}
+
+.logisticaAvisoBackdrop {
+  z-index: 2147483647;
+}
+
+.logisticaModal {
+  max-height: 92vh;
+  max-width: min(1180px, calc(100vw - 28px));
+  overflow: auto;
+  width: min(1180px, calc(100vw - 28px));
+}
+
+.logisticaAvisoContainer {
+  max-width: 860px;
+}
+
+.logisticaModalTelaCheia {
+  height: 94vh;
+  max-width: min(1760px, calc(100vw - 22px));
+  width: min(1760px, calc(100vw - 22px));
+}
+
+.logisticaModalTopo {
+  align-items: flex-start;
+  background: #0b1f3b;
+  color: #fff;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 16px 18px;
+}
+
+.logisticaFormularioModal {
+  border-bottom: 0;
+}
+
+.logisticaFormularioModal .campoDuplo {
+  grid-column: span 2;
+}
+
+.logisticaDetalheCarga {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+}
+
+.logisticaAcoesDetalhe {
+  background: #f8fafc;
+  border: 1px solid #e5ebf3;
+  border-radius: 8px;
+}
+
+.logisticaChecklistFinalizacao,
+.logisticaConfigAjuda {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 12px;
+  color: #9a3412;
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+}
+
+.logisticaChecklistFinalizacao span {
+  font-weight: 800;
+}
+
+.logisticaConfigAjuda {
+  background: #f0f7ff;
+  border-color: #cde3ff;
+  color: #0b1f3b;
+}
+
+.logisticaConfigAjuda p {
+  color: #475467;
+  margin: 4px 0 0;
+}
+
+.logisticaUploadCertificado small {
+  background: #ecfdf3;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  color: #166534;
+  display: block;
+  font-weight: 800;
+  margin-top: 6px;
+  padding: 8px 10px;
+}
+
+.logisticaConfigAbas {
+  margin: 0 16px 16px;
+}
+
+.logisticaScanner {
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+}
+
+.logisticaScanner form {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.logisticaScanner input {
+  border: 2px solid #2ee66f;
+  border-radius: 8px;
+  font-size: 18px;
+  font-weight: 900;
+  min-height: 56px;
+  padding: 12px 14px;
+}
+
+.logisticaBarcode {
+  align-items: end;
+  background: linear-gradient(180deg, #fff, #eef5ff);
+  border: 1px solid #d7e2ee;
+  border-radius: 8px;
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  min-height: 110px;
+  padding: 20px;
+}
+
+.logisticaBarcode span {
+  background: #0b1f3b;
+  display: block;
+  height: 64px;
+  width: 5px;
+}
+
+.logisticaBarcode span:nth-child(2n) {
+  height: 86px;
+  width: 11px;
+}
+
+.logisticaBarcode span:nth-child(3n) {
+  height: 48px;
+  width: 3px;
+}
+
+.logisticaResumoNota {
+  background: #f8fafc;
+  border: 1px solid #d7e2ee;
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.logisticaRevisao {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+}
+
+.logisticaRevisao article {
+  background: #f8fbff;
+  border: 1px solid #d8e4f2;
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.logisticaRevisao h3,
+.logisticaRevisao p {
+  margin: 0 0 8px;
+}
+
+.logisticaLegendaRevisao {
+  align-items: center;
+  border-bottom: 1px solid #d8e4f2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 14px 16px 0;
+}
+
+.logisticaLegendaRevisao span {
+  align-items: center;
+  color: #334155;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 900;
+  gap: 7px;
+}
+
+.logisticaLegendaRevisao strong {
+  color: #0b1f3b;
+  margin-left: auto;
+}
+
+.logisticaLegendaRevisao i,
+.logisticaNotaRevisao::before {
+  border-radius: 999px;
+  content: "";
+  display: inline-block;
+  height: 10px;
+  width: 10px;
+}
+
+.logisticaLegendaRevisao i.apta,
+.logisticaNotaRevisao.apta::before {
+  background: #22c55e;
+}
+
+.logisticaLegendaRevisao i.bloqueada,
+.logisticaNotaRevisao.bloqueada::before {
+  background: #ef4444;
+}
+
+.logisticaLegendaRevisao i.romaneio,
+.logisticaNotaRevisao.romaneio::before {
+  background: #8b5cf6;
+}
+
+.logisticaLegendaRevisao i.pedido,
+.logisticaNotaRevisao.pedido::before {
+  background: #0ea5e9;
+}
+
+.logisticaNotasRevisao {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+}
+
+.logisticaNotaRevisao {
+  align-items: flex-start;
+  border: 1px solid #d8e4f2;
+  border-radius: 10px;
+  display: grid;
+  gap: 5px 8px;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 10px;
+}
+
+.logisticaNotaRevisao strong,
+.logisticaNotaRevisao span,
+.logisticaNotaRevisao small {
+  grid-column: 2;
+}
+
+.logisticaNotaRevisao.apta {
+  background: #ecfdf3;
+  border-color: #86efac;
+}
+
+.logisticaNotaRevisao.bloqueada {
+  background: #fff1f2;
+  border-color: #fda4af;
+}
+
+.logisticaNotaRevisao.romaneio {
+  background: #f5f3ff;
+  border-color: #c4b5fd;
+}
+
+.logisticaNotaRevisao.pedido {
+  background: #f0f9ff;
+  border-color: #7dd3fc;
+}
+
+.logisticaNotaRevisao small {
+  color: #64748b;
+  font-weight: 800;
+}
+
+.logisticaNotaRevisao.bloqueada small {
+  color: #b91c1c;
+}
+
+.logisticaNotaRevisao.romaneio small {
+  color: #5b21b6;
+}
+
+.logisticaNotaRevisao.pedido small {
+  color: #075985;
+}
+
+.logisticaTabela {
+  padding: 0;
+}
+
+.logisticaHistorico {
+  overflow: visible;
+}
+
+.logisticaFiltrosPendentes {
+  align-items: end;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+
+.logisticaFiltros label,
+.logisticaFiltros input,
+.logisticaFiltros select {
+  min-width: 0;
+  width: 100%;
+}
+
+.logisticaFiltros label {
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.logisticaFiltros .primary {
+  min-width: 160px;
+}
+
+.logisticaHistorico > .logisticaTabela {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.logisticaBotaoMini {
+  min-height: 34px;
+  min-width: 38px;
+  padding: 8px 10px !important;
+}
+
+.logisticaLinkTabela {
+  min-height: 30px;
+  padding: 6px 9px !important;
+}
+
+.logisticaTextoCopiavel {
+  background: #f8fbff;
+  border: 1px solid #cdddee;
+  border-radius: 8px;
+  color: #0b1f3b;
+  cursor: copy;
+  display: inline-block;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.35;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 6px 8px;
+  text-align: left;
+  white-space: normal;
+  word-break: break-all;
+}
+
+.logisticaTextoCopiavel.pequeno {
+  font-size: 10px;
+  max-width: 260px;
+  padding: 5px 6px;
+}
+
+.logisticaTabela table {
+  min-width: 1180px;
+}
+
+.logisticaOrdenarColuna {
+  align-items: center;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-weight: 800;
+  gap: 4px;
+  padding: 0;
+  text-align: left;
+  text-transform: inherit;
+}
+
+.logisticaOrdenarColuna:hover {
+  color: #0d3f8f;
+  text-decoration: underline;
+}
+
+.logisticaTabela tr.logisticaLinhaBloqueada td {
+  background: #fff1f2;
+  color: #9f1239;
+  text-decoration: line-through;
+}
+
+.logisticaTabela tr.logisticaLinhaBloqueada td:last-child {
+  text-decoration: none;
+}
+
+.logisticaTabela th.logisticaColuna-uf_destino,
+.logisticaTabela td.logisticaColuna-uf_destino,
+.logisticaTabela th.logisticaColuna-uf_descarga,
+.logisticaTabela td.logisticaColuna-uf_descarga {
+  width: 62px;
+}
+
+.logisticaTabela th.logisticaColuna-chave_acesso,
+.logisticaTabela td.logisticaColuna-chave_acesso,
+.logisticaTabela th.logisticaColuna-chave_acesso_mdfe,
+.logisticaTabela td.logisticaColuna-chave_acesso_mdfe {
+  width: 230px;
+}
+
+.logisticaTabela th.logisticaColuna-chave_acesso,
+.logisticaTabela td.logisticaColuna-chave_acesso {
+  min-width: 270px;
+}
+
+.logisticaPaginacao {
+  align-items: center;
+  border-top: 1px solid #e2eaf4;
+  margin-top: 0;
+  padding: 10px 12px 12px;
+}
+
+.logisticaPaginacao label {
+  align-items: center;
+  color: #475467;
+  display: inline-flex;
+  gap: 7px;
+  margin-left: auto;
+}
+
+.logisticaPaginacao select {
+  border: 1px solid #d7e2ee;
+  border-radius: 8px;
+  min-height: 32px;
+  padding: 4px 8px;
+}
+
+.logisticaVazioPremium {
+  align-items: center;
+  background: linear-gradient(135deg, #f8fbff, #eef5ff);
+  border: 1px dashed #9db7d3;
+  border-radius: 18px;
+  color: #0b1f3b;
+  display: grid;
+  gap: 8px;
+  grid-column: 1 / -1;
+  justify-items: center;
+  padding: 34px;
+}
+
+.logisticaVazioPremium span {
+  color: #667085;
+}
+
+@media (max-width: 860px) {
+  .logisticaHero,
+  .logisticaScanner form,
+  .logisticaAbas {
+    grid-template-columns: 1fr;
+  }
+
+  .logisticaFormularioModal .campoDuplo {
+    grid-column: 1 / -1;
   }
 }
 
@@ -10918,6 +13594,117 @@ body:has(.biModoTv) {
   font-weight: 700 !important;
 }
 
+.biTvFiltroBotao {
+  align-items: center;
+  background: #0f172a;
+  border: 1px solid rgba(15, 23, 42, .18);
+  border-radius: 999px;
+  color: #ffffff;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 5px;
+  height: 34px;
+  justify-content: center;
+  min-width: 46px;
+  padding: 0 10px;
+}
+
+.biTvVoltarBotao {
+  align-items: center;
+  backdrop-filter: blur(14px);
+  background: rgba(15, 23, 42, .9);
+  border: 1px solid rgba(255, 255, 255, .22);
+  border-left: 0;
+  border-radius: 0 9px 9px 0;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .2);
+  color: #ffffff;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 800;
+  gap: 7px;
+  height: 36px;
+  justify-content: flex-end;
+  left: 0;
+  overflow: hidden;
+  padding: 0 9px 0 12px;
+  position: fixed;
+  top: 14px;
+  transform: translateX(-76px);
+  transition: transform .2s ease, background-color .2s ease, box-shadow .2s ease;
+  width: 108px;
+  white-space: nowrap;
+  z-index: 90;
+}
+
+.biTvVoltarBotao:hover {
+  background: rgba(15, 23, 42, .97);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, .28);
+  transform: translateX(0);
+}
+
+.biTvVoltarBotao span {
+  order: 1;
+}
+
+.biTvVoltarBotao svg {
+  flex: 0 0 auto;
+  order: 2;
+}
+
+.biTvFiltroBotao strong {
+  align-items: center;
+  background: #22c55e;
+  border-radius: 999px;
+  color: #052e16;
+  display: inline-flex;
+  font-size: 10px;
+  font-weight: 950;
+  height: 16px;
+  justify-content: center;
+  min-width: 16px;
+  padding: 0 4px;
+}
+
+.biDashboardEscopoAtual {
+  align-items: center;
+  color: #17643a;
+  display: flex;
+  font-size: 12px;
+  gap: 5px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.biModoTv.biComEscopoDados .biEmpresaMarca > div {
+  position: relative !important;
+}
+
+.biModoTv.biComEscopoDados .biEmpresaMarca h2 {
+  transform: translateY(-7px) !important;
+}
+
+.biModoTv .biEmpresaMarca .biDashboardEscopoAtual {
+  bottom: 3px;
+  display: block !important;
+  font-size: 11px;
+  font-weight: 750;
+  left: 0;
+  line-height: 14px;
+  position: absolute;
+  right: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.biDashboardEscopoAtual svg {
+  display: inline-block;
+  flex: 0 0 auto;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
 .biModoTv .biPaginas {
   min-height: 0 !important;
 }
@@ -10949,6 +13736,19 @@ body:has(.biModoTv) {
   background: var(--bi-cor) !important;
   color: #ffffff !important;
   height: clamp(132px, 17.4vh, 166px) !important;
+}
+
+.biModoTv .biWidget.biWidgetROSCA:not(.biWidgetKPI),
+.biModoTv .biWidget.biWidgetGAUGE:not(.biWidgetKPI) {
+  display: grid !important;
+  height: var(--bi-altura-indicador-tv, 156px) !important;
+  grid-template-rows: auto minmax(0, 1fr) !important;
+}
+
+.biModoTv .biWidget.biWidgetROSCA .biWidgetConteudo,
+.biModoTv .biWidget.biWidgetGAUGE .biWidgetConteudo {
+  min-height: 0 !important;
+  overflow: hidden !important;
 }
 
 .biModoTv .biWidgetKPI:nth-child(3),
@@ -11021,6 +13821,7 @@ body:has(.biModoTv) {
   min-height: 38px !important;
   opacity: 1 !important;
   padding: 0 !important;
+  pointer-events: auto !important;
   width: 38px !important;
 }
 
@@ -11101,6 +13902,58 @@ body:has(.biModoTv) {
   font-size: 9.5px !important;
 }
 
+.biModoTv .biRoscaPainel {
+  align-items: center !important;
+  gap: clamp(7px, 0.65vw, 12px) !important;
+  grid-template-columns: minmax(92px, 0.82fr) minmax(0, 1.18fr) !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  padding: 1px 2px 3px !important;
+}
+
+.biModoTv .biRosca {
+  filter: drop-shadow(0 7px 10px rgba(15, 23, 42, .14)) !important;
+  justify-self: center !important;
+  padding: 22px !important;
+  width: min(118px, 12.5vh) !important;
+}
+
+.biModoTv .biRosca::after {
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, .18), 0 2px 7px rgba(15, 23, 42, .08) !important;
+  inset: 18px !important;
+}
+
+.biModoTv .biRosca strong {
+  font-size: clamp(18px, 1.55vw, 24px) !important;
+}
+
+.biModoTv .biRosca span {
+  font-size: clamp(7px, .48vw, 9px) !important;
+}
+
+.biModoTv .biRoscaLegenda {
+  gap: clamp(3px, .45vh, 6px) !important;
+  min-width: 0 !important;
+}
+
+.biModoTv .biRoscaLegenda div {
+  gap: 6px !important;
+  grid-template-columns: 8px minmax(0, 1fr) max-content !important;
+  min-width: 0 !important;
+}
+
+.biModoTv .biRoscaLegenda i {
+  border-radius: 3px !important;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, .12) !important;
+  height: 8px !important;
+  width: 8px !important;
+}
+
+.biModoTv .biRoscaLegenda span,
+.biModoTv .biRoscaLegenda strong {
+  font-size: clamp(8px, .55vw, 10px) !important;
+}
+
 .biModoTv .biTabelaWidget table {
   border-collapse: collapse !important;
   font-size: clamp(7.5px, 0.62vw, 9.2px) !important;
@@ -11114,7 +13967,7 @@ body:has(.biModoTv) {
   display: grid !important;
   font-size: clamp(7.4px, 0.62vw, 9px) !important;
   min-height: 0 !important;
-  overflow: hidden !important;
+  overflow: visible !important;
   width: 100% !important;
 }
 
@@ -11133,7 +13986,15 @@ body:has(.biModoTv) {
   color: #687484 !important;
   font-size: clamp(6.1px, 0.5vw, 7.4px) !important;
   font-weight: 850 !important;
+  padding-right: 7px !important;
+  position: relative !important;
   text-transform: uppercase !important;
+}
+
+.biModoTv .biTabelaGradeCabecalho > span:first-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .biModoTv .biTabelaGradeCelula {
@@ -11306,6 +14167,11 @@ body:has(.biModoTv) {
 }
 
 @media (max-height: 820px) {
+  .biModoTv .biWidget.biWidgetROSCA:not(.biWidgetKPI),
+  .biModoTv .biWidget.biWidgetGAUGE:not(.biWidgetKPI) {
+    height: var(--bi-altura-indicador-tv, 156px) !important;
+  }
+
   .biModoTv .biWidgetKPI {
     height: clamp(122px, 16.5vh, 142px) !important;
   }
@@ -11379,6 +14245,50 @@ body:has(.biModoTv) {
 .biModalControles {
   display: inline-flex;
   gap: 8px;
+}
+
+.biDetalheWidgetPortal::before {
+  content: none !important;
+}
+
+.biDetalheWidgetPortal {
+  isolation: isolate;
+  --bi-cor: #16a34a;
+}
+
+.biDetalheTv {
+  align-items: center !important;
+  justify-items: center !important;
+  padding: 12px !important;
+}
+
+.biDetalheTv .biDetalheModal {
+  align-self: center !important;
+  border: 1px solid #dbe5f0 !important;
+  border-radius: 8px !important;
+  height: auto !important;
+  justify-self: center !important;
+  max-height: calc(100dvh - 24px) !important;
+  max-width: min(1500px, 96vw) !important;
+  width: min(1500px, 96vw) !important;
+}
+
+.biDetalheWidgetPortal .biModalControles {
+  flex: 0 0 auto;
+}
+
+.biDetalheWidgetPortal .biModalControles button {
+  align-items: center;
+  background: #0f172a;
+  border: 0;
+  color: #ffffff;
+  display: inline-flex;
+  justify-content: center;
+  position: relative;
+}
+
+.biDetalheWidgetPortal .biModalControles button svg {
+  pointer-events: none;
 }
 
 .biPreviewModal {
@@ -14256,6 +17166,149 @@ body:has(.biModoTv) {
   width: min(900px, 100%);
 }
 
+.pimCadastroEditorModalBackdrop.logisticaAvisoBackdrop {
+  position: fixed !important;
+  z-index: 2147483647 !important;
+}
+
+.pimCadastroEditorModalBackdrop.logisticaModalBackdrop {
+  align-items: flex-start;
+  overflow: auto;
+  overscroll-behavior: auto;
+}
+
+.pimCadastroEditorModal.logisticaAvisoContainer {
+  z-index: 2147483647 !important;
+}
+
+.pimCadastroEditorModal.logisticaModal {
+  max-height: calc(100vh - 18px);
+  max-width: calc(100vw - 18px);
+  overflow: auto;
+  overscroll-behavior: auto;
+  width: min(1280px, calc(100vw - 18px));
+}
+
+.pimCadastroEditorModal.logisticaModal.logisticaModalTelaCheia {
+  height: calc(100vh - 10px);
+  max-height: calc(100vh - 10px);
+  max-width: calc(100vw - 10px);
+  width: calc(100vw - 10px);
+}
+
+.logisticaModal {
+  display: flex;
+  flex-direction: column;
+}
+
+.logisticaModalCorpo {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: auto;
+  scrollbar-gutter: stable;
+}
+
+.logisticaModalCorpo .tabelaWrap,
+.logisticaPainel .tabelaWrap {
+  overflow: auto;
+  overscroll-behavior: auto;
+  scrollbar-gutter: stable;
+}
+
+.logisticaPainel,
+.logisticaHistorico,
+.logisticaOperacaoAberta,
+.logisticaDetalheCarga,
+.logisticaRevisao,
+.logisticaScanner,
+.configuracoesPainel {
+  min-height: 0;
+  overscroll-behavior: auto;
+  scrollbar-gutter: stable;
+}
+
+.logisticaHistorico,
+.logisticaOperacaoAberta,
+.logisticaDetalheCarga,
+.logisticaRevisao,
+.logisticaScanner {
+  overflow: visible;
+}
+
+.logisticaPendenciasEdi {
+  display: grid;
+  gap: 0;
+  padding: 12px;
+}
+
+.logisticaPendenciasEdi article {
+  align-items: center;
+  border: 1px solid #d9e4ef;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(180px, 320px) minmax(280px, 1fr) auto;
+  padding: 12px 14px;
+}
+
+.logisticaPendenciasEdi article:nth-child(odd) {
+  background: #f8fbff;
+}
+
+.logisticaPendenciasEdi article:nth-child(even) {
+  background: #eef6ff;
+}
+
+.logisticaPendenciasEdi article + article {
+  border-top: 0;
+}
+
+.logisticaPendenciasEdi article > div {
+  display: grid;
+  gap: 3px;
+}
+
+.logisticaPendenciasEdi article > div strong {
+  color: #0b1f3b;
+  font-size: 13px;
+}
+
+.logisticaPendenciasEdi article > div span {
+  color: #475569;
+  font-size: 12px;
+}
+
+.logisticaPendenciasEdi label {
+  margin: 0;
+}
+
+.logisticaCheckLinha {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.logisticaCheckLinha input {
+  min-height: auto;
+  width: auto;
+}
+
+@media (max-width: 900px) {
+  .logisticaPendenciasEdi article {
+    grid-template-columns: 1fr;
+  }
+}
+
+.logisticaModalTelaCheia .logisticaProdutosModal .logisticaTabela table {
+  min-width: 0;
+  width: 100%;
+}
+
+.logisticaModalTelaCheia .logisticaProdutosModal .logisticaTextoCopiavel.pequeno {
+  max-width: none;
+}
+
 .pimConfiguracaoEmpresasModal {
   max-height: min(88vh, 900px);
   max-width: 1180px;
@@ -15375,4 +18428,767 @@ body:has(.biModoTv) {
   .biFiltroPainel {
     width: 100vw;
   }
+}
+.dicaCampo {
+  display: block;
+  margin: 3px 0 6px;
+  color: #526174;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.campoDesabilitado {
+  opacity: .55;
+}
+
+.composicaoRedespacho {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 4px;
+  padding: 9px 10px;
+  border: 1px solid #c9d8e7;
+  border-left: 3px solid #1683a6;
+  border-radius: 6px;
+  background: #f3f8fb;
+  color: #25374a;
+}
+
+.composicaoRedespacho small {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.composicaoRedespacho small strong {
+  color: #102b3d;
+  font-size: inherit;
+  text-align: right;
+}
+
+.composicaoRedespacho .composicaoTotal {
+  padding-top: 5px;
+  border-top: 1px solid #d9e5ed;
+  font-weight: 800;
+}
+
+.composicaoRedespacho.compacto {
+  margin: 5px 0 2px;
+  padding: 6px 7px;
+}
+
+.podioCotacao .composicaoRedespacho.compacto {
+  gap: 5px;
+  margin: 10px 0 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.podioCotacao .composicaoRedespacho.compacto small {
+  position: relative;
+  z-index: 1;
+  align-items: center;
+  min-height: 28px;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 255, 255, .62);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, .68);
+  color: #334155;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.15;
+  text-transform: none;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .08);
+}
+
+.podioCotacao .composicaoRedespacho.compacto small strong {
+  color: #0f3d56;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* Mantem os comparativos financeiros legiveis dentro do painel contextual. */
+.painelContextualConteudo .comparativoFases em.economiaPositiva:not(button):not(input):not(select):not(svg):not(path) {
+  color: #15803d !important;
+}
+
+.painelContextualConteudo .comparativoFases em.economiaNegativa:not(button):not(input):not(select):not(svg):not(path) {
+  color: #dc2626 !important;
+}
+
+.painelContextualConteudo .comparativoFases small.semCteDestaque:not(button):not(input):not(select):not(svg):not(path) {
+  color: #dc2626 !important;
+  font-weight: 900;
+}
+
+.comparativoFases .comparacaoCotacaoAutomatica {
+  display: grid;
+  gap: 2px;
+}
+
+.painelContextualConteudo .comparativoFases .comparacaoCotacaoAutomatica span:not(button):not(input):not(select):not(svg):not(path),
+.painelContextualConteudo .comparativoFases .comparacaoCotacaoAutomatica strong:not(button):not(input):not(select):not(svg):not(path) {
+  color: inherit !important;
+  font-size: inherit;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.comparativoFases .comparacaoCotacaoAutomatica strong {
+  margin-top: 0;
+}
+
+.acessoPortalAviso {
+  margin: 12px 18px;
+}
+
+.credencialPortalTransportadora {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+}
+
+.credencialPortalSucesso {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #dbe7e0;
+  color: #166534;
+}
+
+.credencialPortalSucesso strong,
+.credencialPortalSucesso p {
+  display: block;
+  margin: 0;
+}
+
+.credencialPortalSucesso p {
+  margin-top: 4px;
+  color: #526174;
+  font-size: 13px;
+}
+
+.credencialPortalGrade {
+  display: grid;
+  grid-template-columns: .9fr 1.6fr;
+  gap: 10px;
+}
+
+.credencialPortalUsuarios div {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid #e4ebf0;
+}
+
+.credencialPortalUsuarios div:first-of-type {
+  border-top: 0;
+}
+
+.credencialPortalUsuarios b {
+  flex: 0 0 auto;
+  color: #087a4d;
+  font-size: 12px;
+}
+
+.credencialPortalGrade article {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #d8e4ec;
+  border-radius: 7px;
+  background: #f8fbfd;
+}
+
+.credencialPortalGrade span,
+.credencialPortalGrade strong {
+  display: block;
+}
+
+.credencialPortalGrade span {
+  margin-bottom: 6px;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.credencialPortalGrade strong {
+  overflow-wrap: anywhere;
+  color: #142235;
+  font-size: 14px;
+}
+
+.credencialPortalAcoes {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.portalTransportadora {
+  min-height: 100vh;
+  color: #162235;
+  background: #eef3f6;
+}
+
+.portalLogin {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  padding: 24px;
+  background:
+    linear-gradient(120deg, rgba(6, 23, 38, .96), rgba(8, 55, 48, .91)),
+    url('/brand/fundo-control-s.png') center/cover fixed;
+}
+
+.portalLoginPainel {
+  width: min(460px, 100%);
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, .3);
+}
+
+.portalMarca {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+}
+
+.portalMarca img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+}
+
+.portalLoginPainel > .portalMarca {
+  padding: 20px 24px;
+  color: #d9fff0;
+  background: #102232;
+}
+
+.portalMarca div,
+.portalMarca span,
+.portalMarca strong {
+  display: block;
+}
+
+.portalMarca span {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.portalMarca strong {
+  margin-top: 2px;
+  font-size: 17px;
+}
+
+.portalLoginTexto {
+  padding: 28px 28px 18px;
+}
+
+.portalLoginTexto small,
+.portalBoasVindas small {
+  color: #087a4d;
+  font-size: 10px;
+  font-weight: 950;
+  text-transform: uppercase;
+}
+
+.portalLoginTexto h1 {
+  margin: 7px 0 8px;
+  font-size: 28px;
+  line-height: 1.08;
+  overflow-wrap: anywhere;
+}
+
+.portalLoginTexto p,
+.portalBoasVindas p,
+.portalSecao header p {
+  margin: 0;
+  color: #617083;
+  line-height: 1.45;
+}
+
+.portalLoginPainel form {
+  display: grid;
+  gap: 14px;
+  padding: 0 28px 22px;
+}
+
+.portalLoginPainel form label {
+  display: grid;
+  gap: 6px;
+  color: #344256;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.portalLoginPainel form input {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #cbd8e2;
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: #fbfdfe;
+}
+
+.portalLoginPainel form .primary {
+  min-height: 44px;
+}
+
+.portalAjuda {
+  display: block;
+  padding: 14px 28px;
+  border-top: 1px solid #e5ebef;
+  color: #738092;
+  background: #f7fafb;
+  text-align: center;
+}
+
+.portalTopo {
+  position: sticky;
+  z-index: 10;
+  top: 0;
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  min-height: 72px;
+  padding: 12px max(24px, calc((100vw - 1240px) / 2));
+  color: #eafff6;
+  background: #102232;
+  box-shadow: 0 8px 24px rgba(15, 34, 50, .16);
+}
+
+.portalUsuario {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.portalUsuario .ghost {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, .3);
+}
+
+.portalConteudo {
+  width: min(1240px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 28px 0 48px;
+}
+
+.portalBoasVindas {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 8px 0 26px;
+}
+
+.portalBoasVindas h1 {
+  margin: 5px 0 5px;
+  font-size: 28px;
+}
+
+.portalIndicador {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  min-width: 190px;
+  padding: 12px 16px;
+  border-left: 4px solid #16a05d;
+  background: #ffffff;
+  box-shadow: 0 6px 18px rgba(16, 34, 50, .07);
+}
+
+.portalIndicador strong {
+  color: #087a4d;
+  font-size: 30px;
+}
+
+.portalIndicador span {
+  color: #526174;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.portalFiltros {
+  align-items: end;
+  display: grid;
+  grid-template-columns: 1.2fr 1.5fr minmax(110px, .6fr) auto;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #d7e2e8;
+  border-radius: 7px;
+  background: #ffffff;
+  box-shadow: 0 6px 18px rgba(16, 34, 50, .05);
+}
+
+.portalFiltros label,
+.portalModalCampos label {
+  display: grid;
+  gap: 5px;
+  color: #344256;
+  font-size: 11px;
+  font-weight: 850;
+}
+
+.portalFiltros input,
+.portalFiltros select,
+.portalModalCampos input,
+.portalModalCampos textarea,
+.pendenciasPortalInterno input {
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid #cbd8e2;
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: #162235;
+  background: #fbfdfe;
+}
+
+.portalSecao {
+  margin-top: 16px;
+}
+
+.portalSecao > header {
+  align-items: end;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.portalSecao h2 {
+  margin: 0 0 3px;
+  font-size: 18px;
+}
+
+.portalSecao header p {
+  font-size: 12px;
+}
+
+.portalSecao header button {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.portalCotacoesGrade {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.portalCotacaoCard {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid #d7e2e8;
+  border-top: 3px solid #16a05d;
+  border-radius: 7px;
+  background: #ffffff;
+  box-shadow: 0 8px 20px rgba(16, 34, 50, .06);
+}
+
+.portalCotacaoCard h3,
+.portalCotacaoCard p {
+  margin: 0;
+}
+
+.portalCotacaoCard h3 {
+  font-size: 17px;
+}
+
+.portalCotacaoCard > p {
+  min-height: 34px;
+  color: #536174;
+  font-size: 12px;
+}
+
+.portalCotacaoStatus,
+.portalCotacaoDestino,
+.portalCotacaoResumo {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.portalCotacaoStatus span {
+  padding: 4px 7px;
+  border-radius: 999px;
+  color: #08643f;
+  background: #dcfce7;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.portalCotacaoStatus small,
+.portalCotacaoDestino span,
+.portalCotacaoResumo span {
+  color: #738092;
+  font-size: 10px;
+}
+
+.portalCotacaoDestino {
+  align-items: start;
+  display: grid;
+  min-height: 42px;
+  padding: 10px 0;
+  border-top: 1px solid #edf1f3;
+  border-bottom: 1px solid #edf1f3;
+}
+
+.portalCotacaoDestino strong {
+  font-size: 12px;
+}
+
+.portalCotacaoResumo strong {
+  color: #142235;
+  font-size: 14px;
+}
+
+.portalCotacaoCard .primary {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.portalCotacaoCard.expirada {
+  border-top-color: #ef4444;
+  opacity: .75;
+  box-shadow: none;
+}
+
+.portalCotacaoCard.expirada .portalCotacaoStatus span {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.portalExpiradas {
+  margin-top: 36px;
+}
+
+.portalVazio {
+  grid-column: 1 / -1;
+  justify-items: center;
+  display: grid;
+  gap: 6px;
+  padding: 36px;
+  border: 1px dashed #a9c8b7;
+  border-radius: 7px;
+  color: #087a4d;
+  background: #f4fbf7;
+  text-align: center;
+}
+
+.portalVazio p {
+  margin: 0;
+  color: #617083;
+}
+
+.portalTransportadoraLoading {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  gap: 9px;
+  min-height: 100vh;
+  color: #385064;
+  font-weight: 800;
+}
+
+.portalModalFundo {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(7, 21, 33, .68);
+  backdrop-filter: blur(4px);
+}
+
+.portalModalCotacao {
+  width: min(960px, 100%);
+  max-height: calc(100vh - 36px);
+  overflow: auto;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, .32);
+}
+
+.portalModalCotacao > header {
+  align-items: start;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px;
+  color: #eafff6;
+  background: #102232;
+}
+
+.portalModalCotacao header small { color: #49df8f; font-weight: 900; }
+.portalModalCotacao header h2 { margin: 4px 0; font-size: 21px; }
+.portalModalCotacao header p { margin: 0; color: #c3d0da; font-size: 12px; }
+.portalModalCotacao header .ghost { color: #fff; border-color: rgba(255, 255, 255, .3); }
+.portalModalCotacao form { padding: 20px 22px; }
+
+.portalModalIdentidade {
+  align-items: center;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #dce6eb;
+  text-align: center;
+}
+
+.portalModalIdentidade img { width: 52px; height: 42px; object-fit: contain; }
+.portalModalIdentidade strong { margin-top: 4px; font-size: 12px; }
+.portalModalIdentidade span { color: #087a4d; font-size: 11px; font-weight: 850; }
+
+.portalModalDestaque {
+  margin: 14px 0 10px;
+  padding: 14px 16px;
+  border: 1px solid #b9e6cd;
+  border-radius: 7px;
+  background: #effcf5;
+}
+
+.portalModalDestaque span { display: block; color: #087a4d; font-size: 9px; font-weight: 900; }
+.portalModalDestaque strong { display: block; margin-top: 3px; font-size: 16px; }
+.portalModalDestaque p { margin: 4px 0 0; color: #536174; font-size: 11px; }
+
+.portalModalDados {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.portalModalDados article {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #d7e2e8;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.portalModalDados span { display: block; color: #667486; font-size: 8px; font-weight: 900; text-transform: uppercase; }
+.portalModalDados strong { display: block; margin-top: 4px; overflow-wrap: anywhere; font-size: 11px; line-height: 1.25; }
+
+.portalModalProdutos { margin-top: 16px; }
+.portalModalProdutos h3 { margin: 0 0 8px; font-size: 13px; }
+.portalModalProdutos table { font-size: 10px; }
+.portalModalResposta { position: sticky; z-index: 2; bottom: -20px; margin: 18px -22px -20px; padding: 16px 22px; border-top: 1px solid #d7e2e8; background: #ffffff; box-shadow: 0 -10px 25px rgba(16, 34, 50, .08); }
+
+.portalModalResumo {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.portalModalResumo article {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid #dce6eb;
+  border-radius: 6px;
+  background: #f7fafb;
+}
+
+.portalModalResumo span { color: #6b7889; font-size: 10px; font-weight: 800; }
+.portalModalResumo strong { font-size: 15px; }
+.portalModalCampos { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.portalModalCampos .campoLargo { grid-column: 1 / -1; }
+.portalModalCampos textarea { resize: vertical; }
+.portalModalAcoes { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.portalModalCarregando { align-items: center; display: flex; justify-content: center; gap: 8px; min-height: 150px; padding: 24px; font-weight: 800; }
+.portalModalCotacao > .alerta { margin: 16px 22px 0; }
+
+.pendenciasPortalInterno > header {
+  align-items: end;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.pendenciasPortalResumo {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 14px;
+  padding: 16px 18px;
+  border-left: 4px solid #16a05d;
+  border-radius: 6px;
+  color: #eafff6;
+  background: #102232;
+}
+
+.pendenciasPortalResumo span { display: block; color: #49df8f; font-size: 9px; font-weight: 900; }
+.pendenciasPortalResumo strong { display: inline-block; margin-top: 3px; font-size: 28px; }
+.pendenciasPortalResumo p { display: inline-block; margin: 0 0 0 8px; color: #c3d0da; font-size: 12px; }
+.pendenciasPortalResumo svg { color: #49df8f; }
+
+.pendenciasPortalFiltros {
+  align-items: end;
+  display: grid;
+  grid-template-columns: 1.1fr 1.4fr .7fr auto;
+  gap: 9px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid #d7e2e8;
+  border-radius: 6px;
+  background: #f7fafb;
+}
+
+.pendenciasPortalFiltros label { display: grid; gap: 4px; color: #344256; font-size: 10px; font-weight: 850; }
+.pendenciasPortalFiltros input,
+.pendenciasPortalFiltros select { width: 100%; min-height: 38px; border: 1px solid #cbd8e2; border-radius: 6px; padding: 7px 9px; background: #fff; }
+.pendenciasPortalInterno td:last-child .ghost { white-space: nowrap; }
+
+.pendenciasPortalInterno header p { margin: 4px 0 0; color: #617083; }
+.pendenciasPortalInterno header input { width: min(380px, 100%); }
+.portalStatusInterno { display: inline-block; padding: 4px 7px; border-radius: 999px; font-size: 10px; font-weight: 900; }
+.portalStatusInterno.pendente { color: #08643f; background: #dcfce7; }
+.portalStatusInterno.expirada { color: #991b1b; background: #fee2e2; }
+
+@media (max-width: 900px) {
+  .portalCotacoesGrade { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .credencialPortalGrade { grid-template-columns: 1fr; }
+  .portalFiltros { grid-template-columns: 1fr 1fr; }
+  .portalModalDados { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pendenciasPortalFiltros { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 620px) {
+  .portalTopo { align-items: start; padding: 12px 16px; }
+  .portalUsuario > span { display: none; }
+  .portalConteudo { width: min(100% - 24px, 1240px); padding-top: 20px; }
+  .portalBoasVindas { align-items: stretch; display: grid; }
+  .portalIndicador { min-width: 0; }
+  .portalCotacoesGrade { grid-template-columns: 1fr; }
+  .portalLogin { padding: 12px; }
+  .portalLoginTexto h1 { font-size: 24px; }
+  .credencialPortalAcoes { flex-direction: column; }
+  .portalFiltros, .portalModalCampos, .portalModalResumo { grid-template-columns: 1fr; }
+  .portalFiltros .ghost { width: 100%; }
+  .pendenciasPortalInterno > header { align-items: stretch; flex-direction: column; }
+  .portalModalDados, .pendenciasPortalFiltros { grid-template-columns: 1fr; }
 }

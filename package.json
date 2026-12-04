@@ -11,6 +11,8 @@
   "workspaces": [
     "apps/backend",
     "apps/frontend"
-  ]
+  ],
+  "dependencies": {
+    "mssql": "^12.7.0"
+  }
 }
-

@@ -1,4 +1,14 @@
-﻿import { consultar, consultarUm } from '../../banco/conexao.js';
+import { consultar, consultarUm } from '../../banco/conexao.js';
+
+import { banco } from '../../banco/conexao.js';
+import type { PoolClient, QueryResultRow } from 'pg';
+import { isDeepStrictEqual } from 'node:util';
+import { validarContextoAnuncio, marcaCompativel, normalizarCodigoModeloClimatizacao } from './validacaoAnuncio.js';
+import { criarResolvedorDeParaConcorrente, normalizarCampoConcorrente, reconstruirDadosComparacao } from './deParaConcorrentes.js';
+import { campoFisicoSemContexto, extrairComponentesCentralAr } from './atributosComponentesConcorrente.js';
+import { camposDescricaoVtex, produtoVtexDaPagina } from './produtoVtexConcorrente.js';
+import { atualizarValidacaoConsolidado, identificacaoERP, primeiroValorERP, priorizaERP } from './consolidacaoComparacao.js';
+import { garantirImagemPrincipalProduto } from './imagemPrincipalProduto.js';
 
 export type ProdutoCadastro = {
   id?: number;
@@ -91,11 +101,7 @@ function listaTexto(valor?: string[] | string | null) {
 }
 
 function normalizarChaveModeloAlfaNumerico(valor: unknown) {
-  return String(valor ?? '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '');
+  return normalizarCodigoModeloClimatizacao(valor);
 }
 
 function partesChaveModeloAlfaNumerico(valor: unknown) {
@@ -150,8 +156,7 @@ function contextoConfirmaEquivalencia(textoBusca: string, textoNormalizado: stri
 
 function contextoConfirmaMatchParcial(textoBusca: string, textoNormalizado: string, contexto?: Record<string, unknown>) {
   const marcaContexto = normalizarTextoModeloBusca(contexto?.marca);
-  const marcaPrincipal = marcaContexto.split(/\s+/).find((parte) => parte.length >= 4) ?? '';
-  const marcaConfere = !marcaPrincipal || textoBusca.includes(marcaPrincipal);
+  const marcaConfere = marcaCompativel(marcaContexto, textoBusca);
   const btu = extrairBtuTexto(contexto?.nome_comercial ?? contexto?.descricao_interna ?? contexto?.descricao ?? contexto?.capacidade ?? contexto?.btu);
   const btuConfere = !btu || textoNormalizado.includes(btu);
   const parecePecaAvulsa = /\b(PLACA|SERPENTINA|MOTOR|COMPRESSOR|SENSOR|VALVULA|VÁLVULA|FILTRO|TURBINA|VENTILADOR|CONTROLE\s+REMOTO|PECA|PEÇA|REPOSICAO|REPOSIÇÃO|ORIGINAL)\b/.test(textoBusca)
@@ -179,6 +184,9 @@ function encontrarCodigosModelo(textoNormalizado: string, codigos: string[], con
 }
 
 function valoresModeloParaValidacao(dados: Record<string, unknown> = {}, extras: unknown[] = []) {
+  const originais = dados._DADOS_BRUTOS && typeof dados._DADOS_BRUTOS === 'object'
+    ? dados._DADOS_BRUTOS as Record<string, unknown>
+    : {};
   const chaves = [
     'MODELO',
     'MODELO_ALFA_NUMERICO',
@@ -199,7 +207,7 @@ function valoresModeloParaValidacao(dados: Record<string, unknown> = {}, extras:
     'REF',
     'SKU'
   ];
-  return [...extras, ...chaves.map((chave) => dados[chave])].filter(Boolean).join(' | ');
+  return [...extras, ...chaves.flatMap((chave) => [dados[chave], originais[chave]])].filter(Boolean).join(' | ');
 }
 
 function compararChavesModeloAlfaNumericoValidado(chaveCadastro: unknown, chaveOrigem: unknown, contexto?: Record<string, unknown>) {
@@ -282,7 +290,7 @@ function avaliarTextoCandidatoModelo(textoCandidato: unknown, codigos: string[],
   if (!codigosEncontrados.length) return null;
   const marca = normalizarTextoModeloBusca(contexto?.marca);
   const btu = extrairBtuTexto(contexto?.nome_comercial ?? contexto?.descricao_interna ?? contexto?.descricao ?? contexto?.capacidade ?? contexto?.btu);
-  const marcaConfere = !marca || textoBusca.includes(marca);
+  const marcaConfere = marcaCompativel(marca, textoBusca);
   const btuConfere = !btu || textoNormalizado.includes(btu);
   const parcial = codigosEncontrados.length < codigos.length;
   const validacaoParcial = contextoConfirmaMatchParcial(textoBusca, textoNormalizado, contexto);
@@ -1346,7 +1354,64 @@ export async function salvarFonteComparacao(empresaId: number, dados: Record<str
   const codigo = String(dados.codigo ?? '').trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_');
   const nome = String(dados.nome ?? '').trim();
   if (!codigo || !nome) throw new Error('Informe o codigo e o nome da fonte de comparacao.');
-  return consultarUm(
+  const cliente = await banco.connect();
+  try {
+    await cliente.query('BEGIN');
+    const existente = (await cliente.query('SELECT * FROM pim_comparacao_fontes WHERE empresa_id = $1 AND codigo = $2 FOR UPDATE', [empresaId, codigo])).rows[0];
+    const anteriores = (existente?.regras ?? {}) as Record<string, unknown>;
+    const regras = { ...anteriores, ...((dados.regras ?? {}) as Record<string, unknown>) };
+    if (anteriores.de_para_estrito === true) regras.de_para_estrito = true;
+    const preferencias = { ...((regras.de_para_preferencias ?? {}) as Record<string, unknown>) };
+    const resolverAntes = criarResolvedorDeParaConcorrente(anteriores);
+    const resolverDepois = criarResolvedorDeParaConcorrente(regras);
+    for (const origem of Object.keys((regras.de_para ?? {}) as Record<string, unknown>).sort()) {
+      const antes = resolverAntes(origem).destinos;
+      for (const destino of resolverDepois(origem).destinos) {
+        if (!antes.includes(destino)) preferencias[destino] = normalizarCampoConcorrente(origem);
+      }
+    }
+    regras.de_para_preferencias = preferencias;
+    if (regras.de_para_estrito === true) {
+      const instanteRecebido = dados.alterado_em instanceof Date ? dados.alterado_em.getTime() : new Date(String(dados.alterado_em)).getTime();
+      if (existente && dados.alterado_em && instanteRecebido !== new Date(existente.alterado_em).getTime()) {
+        throw new Error('O De/Para deste concorrente foi atualizado. Recarregue a tela antes de salvar.');
+      }
+      const destinos = new Set((await cliente.query('SELECT codigo FROM atributos WHERE empresa_id = $1 AND ativo = TRUE', [empresaId])).rows.map((item) => String(item.codigo)));
+      const mapaRecebido = (regras.de_para ?? {}) as Record<string, unknown>;
+      const multiplosRecebidos = (regras.de_para_multiplos ?? {}) as Record<string, unknown>;
+      const multiplos: Record<string, string[]> = {};
+      for (const [origem, valores] of Object.entries(multiplosRecebidos)) {
+        if (!Array.isArray(valores)) throw new Error('Os destinos adicionais do De/Para devem ser uma lista de atributos.');
+        const codigos = Array.from(new Set(valores.map(String).map((item) => item.trim()).filter(Boolean)));
+        for (const destino of codigos) {
+          if (!destinos.has(destino)) throw new Error(`Atributo de destino inexistente: ${destino}. Recarregue o De/Para.`);
+        }
+        multiplos[normalizarCampoConcorrente(origem)] = codigos;
+      }
+      if (Object.keys(multiplos).length) regras.de_para_multiplos = multiplos;
+      for (const destino of Object.values(mapaRecebido)) {
+        if (destino && !destinos.has(String(destino))) throw new Error(`Atributo de destino inexistente: ${String(destino)}. Recarregue o De/Para.`);
+      }
+      const porCodigo = new Map(Object.entries(mapaRecebido).map(([origem, destino]) => [normalizarCampoConcorrente(origem), String(destino ?? '')]));
+      const resolverAnterior = criarResolvedorDeParaConcorrente(anteriores);
+      const catalogo = (Array.isArray(regras.de_para_catalogo) ? regras.de_para_catalogo : []) as Array<Record<string, unknown>>;
+      regras.de_para_catalogo = catalogo.map((campo) => {
+        const chave = String(campo.codigo_normalizado);
+        const destino = porCodigo.get(chave);
+        if (destino === undefined || destino === resolverAnterior(chave).destino) return campo;
+        return { ...campo, destino_sugerido: destino, status: destino ? 'VINCULADO' : 'SEM_DEPARA' };
+      });
+      const resolver = criarResolvedorDeParaConcorrente(regras);
+      const canonico: Record<string, string> = {};
+      for (const origem of Object.keys(mapaRecebido)) canonico[normalizarCampoConcorrente(origem)] = resolver(origem).destino;
+      for (const campo of regras.de_para_catalogo as Array<Record<string, unknown>>) {
+        const origem = String(campo.campo_concorrente);
+        canonico[origem] = resolver(origem).destino;
+        canonico[String(campo.codigo_normalizado)] = resolver(origem).destino;
+      }
+      regras.de_para = canonico;
+    }
+    const salvo = (await cliente.query(
     `INSERT INTO pim_comparacao_fontes (empresa_id, codigo, nome, tipo_fonte, url_base, prioridade, regras, ativo, alterado_em)
     VALUES ($1, $2, $3, COALESCE($4, 'CONCORRENTE'), NULLIF($5, ''), COALESCE($6, 50), COALESCE($7, '{}'::JSONB), COALESCE($8, TRUE), NOW())
     ON CONFLICT (empresa_id, codigo) DO UPDATE SET
@@ -1365,10 +1430,27 @@ export async function salvarFonteComparacao(empresaId: number, dados: Record<str
       String(dados.tipo_fonte ?? 'CONCORRENTE'),
       String(dados.url_base ?? ''),
       Number(dados.prioridade ?? 50),
-      JSON.stringify(dados.regras ?? {}),
+      JSON.stringify(regras),
       dados.ativo !== false
-    ]
-  );
+    ])).rows[0];
+    let registrosReprocessados = 0;
+    if (salvo) {
+      const registros = (await cliente.query('SELECT id, dados FROM pim_comparacao_registros WHERE empresa_id = $1 AND fonte_id = $2 FOR UPDATE', [empresaId, salvo.id])).rows;
+      registrosReprocessados = registros.length;
+      for (const registro of registros) {
+        const atualizado = reconstruirDadosComparacao(registro.dados ?? {}, regras, DEPARA_CONCORRENTE_PADRAO);
+        if (isDeepStrictEqual(atualizado, registro.dados)) continue;
+        await cliente.query('UPDATE pim_comparacao_registros SET dados = $2::JSONB WHERE id = $1', [registro.id, JSON.stringify(atualizado)]);
+      }
+    }
+    await cliente.query('COMMIT');
+    return salvo ? { ...salvo, registros_reprocessados: registrosReprocessados } : salvo;
+  } catch (error) {
+    await cliente.query('ROLLBACK');
+    throw error;
+  } finally {
+    cliente.release();
+  }
 }
 
 export async function excluirFonteComparacao(empresaId: number, fonteId: number) {
@@ -1451,6 +1533,9 @@ export async function obterDeParaConcorrente(empresaId: number, fonteId: number)
   const destinosConhecidos = new Set(atributosPim.map((item) => String(item.codigo)));
   const regras = (fonte.regras && typeof fonte.regras === 'object' ? fonte.regras : {}) as Record<string, unknown>;
   const dePara = (regras.de_para && typeof regras.de_para === 'object' ? regras.de_para : {}) as Record<string, unknown>;
+  const catalogoPlanilha = Array.isArray(regras.de_para_catalogo) ? regras.de_para_catalogo as Array<Record<string, unknown>> : [];
+  const catalogoPorCodigo = new Map(catalogoPlanilha.map((campo) => [String(campo.codigo_normalizado), campo]));
+  const resolverDePara = criarResolvedorDeParaConcorrente(regras, DEPARA_CONCORRENTE_PADRAO);
 
   const registros = await consultar<Record<string, unknown>>(
     `SELECT dados
@@ -1472,6 +1557,7 @@ export async function obterDeParaConcorrente(empresaId: number, fonteId: number)
       if (!campo || ignorar.has(campo) || campo.startsWith('__')) continue;
       const codigoNormalizado = normalizarNomeAtributoComparacao(campo);
       if (!codigoNormalizado) continue;
+      if (regras.de_para_estrito === true && !catalogoPorCodigo.has(codigoNormalizado)) continue;
       const texto = String(normalizarValorConcorrente(valor) ?? '').trim();
       if (!texto) continue;
       const atual = campos.get(codigoNormalizado) ?? { campo_concorrente: campo, codigo_normalizado: codigoNormalizado, ocorrencias: 0, exemplos: [] };
@@ -1481,20 +1567,30 @@ export async function obterDeParaConcorrente(empresaId: number, fonteId: number)
     }
   }
 
+  for (const campo of catalogoPlanilha) {
+    const codigo = String(campo.codigo_normalizado ?? '');
+    if (!codigo || campos.has(codigo)) continue;
+    campos.set(codigo, { campo_concorrente: String(campo.campo_concorrente), codigo_normalizado: codigo, ocorrencias: Number(campo.ocorrencias ?? 0), exemplos: Array.isArray(campo.exemplos) ? campo.exemplos.map(String) : [] });
+  }
   const linhas = Array.from(campos.values()).map((campo) => {
-    const destino = String(dePara[campo.campo_concorrente] ?? dePara[campo.codigo_normalizado] ?? DEPARA_CONCORRENTE_PADRAO[campo.codigo_normalizado] ?? '').trim();
-    const existeNoPim = Boolean(destino && destinosConhecidos.has(destino));
+    const revisao = catalogoPorCodigo.get(campo.codigo_normalizado);
+    const vinculo = resolverDePara(campo.campo_concorrente);
+    const pendenteUiUe = vinculo.status === 'DUVIDA_UI_UE';
+    const destino = vinculo.sugestao;
+    const existeNoPim = Boolean(!pendenteUiUe && destino && destinosConhecidos.has(destino));
     return {
       ...campo,
       atributo_pim_codigo: destino,
-      atributo_pim_nome: atributosPim.find((item) => item.codigo === destino)?.nome_exibido ?? '',
-      status: existeNoPim ? 'VINCULADO' : destino ? 'DESTINO_NAO_ENCONTRADO' : 'SEM_DEPARA',
+      atributo_pim_codigos: vinculo.destinos.filter((codigo) => destinosConhecidos.has(codigo)),
+      atributo_pim_nome: (pendenteUiUe ? [destino] : vinculo.destinos).map((codigo) => atributosPim.find((item) => item.codigo === codigo)?.nome_exibido ?? '').filter(Boolean).join(' | '),
+      status: pendenteUiUe ? 'DUVIDA_UI_UE' : existeNoPim ? revisao?.status === 'PROVAVEL' ? 'PROVAVEL' : 'VINCULADO' : destino ? 'DESTINO_NAO_ENCONTRADO' : 'SEM_DEPARA',
+      observacao: pendenteUiUe ? 'Confirmar se o campo pertence a unidade interna ou externa.' : revisao?.observacao ?? '',
       existe_no_pim: existeNoPim,
       exemplos: campo.exemplos.slice(0, 3).join(' | ')
     };
   }).sort((a, b) => a.status.localeCompare(b.status, 'pt-BR') || b.ocorrencias - a.ocorrencias || a.campo_concorrente.localeCompare(b.campo_concorrente, 'pt-BR'));
 
-  const camposConcorrente = new Set(linhas.map((item) => item.atributo_pim_codigo).filter(Boolean));
+  const camposConcorrente = new Set(linhas.filter((item) => item.existe_no_pim).flatMap((item) => item.atributo_pim_codigos).filter(Boolean));
   const atributosAtendidos = atributosPim.filter((item) => camposConcorrente.has(item.codigo));
   const atributosNaoEntregues = atributosPim.filter((item) => !camposConcorrente.has(item.codigo)).map((item) => ({
     codigo_normalizado: item.codigo,
@@ -1513,6 +1609,7 @@ export async function obterDeParaConcorrente(empresaId: number, fonteId: number)
     campos_concorrente_vinculados: concorrenteVinculados,
     campos_concorrente_sem_depara: linhas.filter((item) => item.status === 'SEM_DEPARA').length,
     campos_concorrente_destino_invalido: linhas.filter((item) => item.status === 'DESTINO_NAO_ENCONTRADO').length,
+    campos_duvida_ui_ue: linhas.filter((item) => item.status === 'DUVIDA_UI_UE').length,
     total_atributos_pim: atributosPim.length,
     atributos_pim_entregues: atributosAtendidos.length,
     atributos_pim_nao_entregues: atributosNaoEntregues.length,
@@ -1707,6 +1804,24 @@ async function enriquecerDadosPorApiConcorrente(url: string, html: string, produ
       }
     }
     if (host.includes('webcontinental.com.br')) {
+      const produtoPagina = produtoVtexDaPagina(html, url);
+      if (produtoPagina) {
+        adicionarCamposApi(dados, produtoPagina, WEBCONTINENTAL_ALIASES);
+        const descricao = camposDescricaoVtex(produtoPagina.description);
+        for (const [campo, valor] of Object.entries(descricao)) adicionarAtributoExtraido(dados, campo, valor);
+        const propriedades = [...(Array.isArray(produtoPagina.properties) ? produtoPagina.properties : []), ...(Array.isArray(produtoPagina.specificationGroups) ? produtoPagina.specificationGroups.flatMap((grupo) => Array.isArray((grupo as Record<string, unknown>)?.specifications) ? (grupo as Record<string, unknown>).specifications as unknown[] : []) : [])];
+        for (const propriedade of propriedades) {
+          if (propriedade && typeof propriedade === 'object') adicionarAtributoExtraido(dados, (propriedade as Record<string, unknown>).name, (propriedade as Record<string, unknown>).values);
+        }
+        const item = Array.isArray(produtoPagina.items) ? produtoPagina.items[0] as Record<string, unknown> | undefined : undefined;
+        if (item) {
+          adicionarCamposApi(dados, item, WEBCONTINENTAL_ALIASES);
+          const imagens = Array.isArray(item.images) ? item.images.map((imagem) => String((imagem as Record<string, unknown>)?.imageUrl ?? '')).filter(Boolean) : [];
+          midia.imagens = Array.from(new Set(imagens)).slice(0, 80);
+        }
+        if (produtoPagina.brand) adicionarAtributoExtraido(dados, 'MARCA', produtoPagina.brand);
+        return midia;
+      }
       const itemId = itemIdWebcontinental(html);
       const consultas = itemId ? [`${endereco.origin}/api/catalog_system/pub/products/search?fq=skuId:${encodeURIComponent(itemId)}`] : [];
       const canonical = extrairMetaHtml(html, 'og:url') || html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)/i)?.[1] || url;
@@ -1909,6 +2024,8 @@ const CAMPOS_DIRETOS_CONJUNTO: Array<{ codigo: string; nome: string; grupo: stri
 ];
 
 function valorDiretoConjunto(produto: Record<string, unknown>, codigo: string) {
+  const identificadorERP = identificacaoERP(produto, codigo);
+  if (identificadorERP !== undefined) return identificadorERP;
   const fiscal = produto.fiscal_comercial && typeof produto.fiscal_comercial === 'object' ? produto.fiscal_comercial as Record<string, unknown> : {};
   const grupos = Object.values(fiscal).filter((item) => item && typeof item === 'object') as Array<Record<string, unknown>>;
   const identificacao = fiscal.Identificacao && typeof fiscal.Identificacao === 'object' ? fiscal.Identificacao as Record<string, unknown> : {};
@@ -2050,6 +2167,7 @@ async function descobrirDeParaConcorrente(empresaId: number, dados: Record<strin
   for (const origem of Object.keys(dados)) {
     const chave = normalizarNomeAtributoComparacao(origem);
     const destinoConfigurado = configurado[origem] ?? configurado[chave];
+    if (regras.de_para_estrito === true) continue;
     const destino = String(destinoConfigurado ?? DEPARA_CONCORRENTE_PADRAO[chave] ?? porCodigo.get(chave) ?? porNome.get(chave) ?? '').trim();
     if (destino) dePara[origem] = destino;
   }
@@ -2057,13 +2175,12 @@ async function descobrirDeParaConcorrente(empresaId: number, dados: Record<strin
 }
 
 function mapearAtributosConcorrente(dados: Record<string, unknown>, regras: Record<string, unknown>) {
-  const configurado = (regras.de_para && typeof regras.de_para === 'object' ? regras.de_para : {}) as Record<string, unknown>;
+  const resolver = criarResolvedorDeParaConcorrente(regras, DEPARA_CONCORRENTE_PADRAO);
   const mapeado: Record<string, unknown> = {};
   for (const [origem, valor] of Object.entries(dados)) {
-    const chave = normalizarNomeAtributoComparacao(origem);
-    const destinoConfigurado = configurado[origem] ?? configurado[chave];
-    const destino = String(destinoConfigurado ?? DEPARA_CONCORRENTE_PADRAO[chave] ?? chave).trim();
-    if (destino) mapeado[destino] = valor;
+    if (origem.startsWith('_')) continue;
+    const { destinos } = resolver(origem);
+    for (const destino of destinos) mapeado[destino] = valor;
   }
   return mapeado;
 }
@@ -2105,6 +2222,8 @@ function montarUrlsBuscaFonte(fonte: Record<string, unknown>, chave: string) {
   const urlBase = new URL(base);
   const caminhos = codigo === 'DUFRIO'
     ? [`catalogsearch/result/?q=${termo}`]
+    : codigo === 'CENTRAL_AR'
+      ? [`search?text=${termo}`]
     : codigo === 'FRIGELAR'
       ? [`searchresults?Ntt=${termo}&searchType=simple&type=search`]
       : codigo === 'LEVEROS'
@@ -2123,16 +2242,45 @@ async function descobrirAnuncioPorModelo(fonte: Record<string, unknown>, chave: 
     const consulta = consultas[tentativa];
     const codigoFonte = String(fonte.codigo ?? '').toUpperCase();
     const contextoAvaliacao = { ...(contexto ?? {}), _fonte_codigo: codigoFonte };
+    if (codigoFonte === 'FRIGELAR') {
+      try {
+        const api = new URL('/ccstore/v1/search', String(fonte.url_base));
+        api.searchParams.set('Ntt', consulta);
+        api.searchParams.set('Nrpp', '24');
+        const retorno = await buscarJsonApi(api.toString(), { Accept: 'application/json' }) as Record<string, unknown> | null;
+        const lista = retorno?.resultsList as Record<string, unknown> | undefined;
+        for (const registro of (Array.isArray(lista?.records) ? lista.records : []) as Array<Record<string, unknown>>) {
+          const variantes = Array.isArray(registro.records) ? registro.records as Array<Record<string, unknown>> : [registro];
+          for (const variante of variantes) {
+            const atributos = (variante.attributes ?? {}) as Record<string, unknown>;
+            const tituloCandidato = atributos['product.displayName'];
+            if (tituloCandidato && !validarContextoAnuncio(contexto?.nome_comercial ?? contexto?.descricao, String(tituloCandidato)).valido) continue;
+            const rotas = atributos['product.route'];
+            const rota = String(Array.isArray(rotas) ? rotas[0] ?? '' : rotas ?? '');
+            if (!rota) continue;
+            const url = new URL(rota, String(fonte.url_base)).toString();
+            const avaliacao = avaliarTextoCandidatoModelo(JSON.stringify(atributos), codigos, contextoAvaliacao);
+            if (!avaliacao || urlEhPaginaNaoProduto(url)) continue;
+            const candidato = { url, score: avaliacao.score, codigos_encontrados: avaliacao.codigosEncontrados, codigos_equivalentes: avaliacao.codigosEquivalentes, busca_utilizada: consulta, tentativa, marca_confere: avaliacao.marca_confere, btu_confere: avaliacao.btu_confere };
+            if (!melhor || candidato.score > melhor.score) melhor = candidato;
+            if (candidato.codigos_encontrados.length === codigos.length) return candidato;
+          }
+        }
+      } catch {
+        // Mantem a busca HTML quando a API publica nao responder.
+      }
+    }
     if (codigoFonte === 'WEBCONTINENTAL') {
       const base = String(fonte.url_base ?? '').trim();
       try {
         const apiUrl = new URL('/api/catalog_system/pub/products/search', base);
         apiUrl.searchParams.set('ft', consulta);
-        const retorno = await buscarJsonApi(apiUrl.toString(), { 'User-Agent': 'ControlS-Hub-PIM/1.0 (busca-vtex)', Accept: 'application/json' });
+        const retorno = await buscarJsonApi(apiUrl.toString().replace(/\+/g, '%20'), { 'User-Agent': 'ControlS-Hub-PIM/1.0 (busca-vtex)', Accept: 'application/json' });
         const produtos = Array.isArray(retorno) ? retorno : [];
         for (const produto of produtos) {
           if (!produto || typeof produto !== 'object') continue;
           const item = produto as Record<string, unknown>;
+          if (item.productName && !validarContextoAnuncio(contexto?.nome_comercial ?? contexto?.descricao, item.productName).valido) continue;
           const link = String(item.link ?? '').trim() || (item.linkText ? new URL(`/${String(item.linkText).replace(/^\/+|\/+$/g, '')}/p`, base).toString() : '');
           if (!link || urlEhPaginaNaoProduto(link)) continue;
           const avaliacao = avaliarTextoCandidatoModelo(JSON.stringify(item), codigos, contextoAvaliacao);
@@ -2184,35 +2332,73 @@ async function descobrirAnuncioPorModelo(fonte: Record<string, unknown>, chave: 
   return melhor;
 }
 
-async function descobrirAnuncioPorDescricao(fonte: Record<string, unknown>, descricao: string) {
+async function descobrirAnuncioPorDescricao(fonte: Record<string, unknown>, descricao: string, contexto?: Record<string, unknown>) {
   const textoDescricao = String(descricao ?? '').trim();
   if (!textoDescricao) return null;
   const termos = textoDescricao.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').split(/\s+/).filter((termo) => termo.length >= 3);
   const codigoFonte = String(fonte.codigo ?? '').toUpperCase();
   if (codigoFonte === 'WEBCONTINENTAL') {
     const base = String(fonte.url_base ?? '').trim();
+    const marca = String(contexto?.marca ?? '').replace(/AIRSTAGE/gi, 'Fujitsu').trim();
+    const btu = extrairBtuTexto(descricao);
+    const btuFormatado = btu ? Number(btu).toLocaleString('pt-BR') : '';
+    const familia = /\bESSENCIAL\b/i.test(descricao) ? 'Essencial' : /\bPREMIUM\b/i.test(descricao) ? 'Premium' : '';
+    const consultas = Array.from(new Set([textoDescricao, [marca, btuFormatado].filter(Boolean).join(' '), [marca, familia].filter(Boolean).join(' '), [marca, btu].filter(Boolean).join(' ')])).filter(Boolean);
+    const codigos = partesChaveModeloAlfaNumerico(obterChaveModeloAlfaNumerico(contexto ?? {}) || contexto?.modelo);
+    let melhor: { url: string; score: number; codigos_encontrados: string[]; busca_utilizada: string; tentativa: number } | null = null;
+    for (const consulta of consultas) {
     try {
       const apiUrl = new URL('/api/catalog_system/pub/products/search', base);
-      apiUrl.searchParams.set('ft', textoDescricao);
-      const retorno = await buscarJsonApi(apiUrl.toString(), { 'User-Agent': 'ControlS-Hub-PIM/1.0 (busca-vtex-descricao)', Accept: 'application/json' });
+      apiUrl.searchParams.set('ft', consulta);
+      apiUrl.searchParams.set('_from', '0');
+      apiUrl.searchParams.set('_to', '49');
+      const retorno = await buscarJsonApi(apiUrl.toString().replace(/\+/g, '%20'), { 'User-Agent': 'ControlS-Hub-PIM/1.0 (busca-vtex-descricao)', Accept: 'application/json' });
       const produtos = Array.isArray(retorno) ? retorno : [];
-      let melhor: { url: string; score: number; codigos_encontrados: string[]; busca_utilizada: string; tentativa: number } | null = null;
       for (const produto of produtos) {
         if (!produto || typeof produto !== 'object') continue;
         const item = produto as Record<string, unknown>;
         const link = String(item.link ?? '').trim();
         if (!link || urlEhPaginaNaoProduto(link)) continue;
-        const texto = normalizarChaveModeloAlfaNumerico(JSON.stringify(item));
-        const score = termos.filter((termo) => texto.includes(termo)).length;
-        if (score >= Math.min(3, termos.length) && (!melhor || score > melhor.score)) melhor = { url: link, score, codigos_encontrados: [], busca_utilizada: textoDescricao, tentativa: 0 };
+        if (!validarContextoAnuncio(descricao, item.productName).valido) continue;
+        const avaliacao = avaliarTextoCandidatoModelo(JSON.stringify(item), codigos, contexto);
+        if (avaliacao && (!melhor || avaliacao.score > melhor.score)) melhor = { url: link, score: avaliacao.score, codigos_encontrados: avaliacao.codigosEncontrados, busca_utilizada: consulta, tentativa: 0 };
+        if (melhor && melhor.codigos_encontrados.length === codigos.length) return melhor;
       }
-      if (melhor) return melhor;
     } catch {
       // A API de descrição é opcional; segue para o mecanismo HTML.
     }
+    }
+    if (melhor) return melhor;
   }
-  const resultado = await descobrirAnuncioPorModelo(fonte, textoDescricao);
-  return resultado ? { ...resultado, codigos_encontrados: [] } : null;
+  const btu = extrairBtuTexto(descricao);
+  const marca = String(contexto?.marca ?? '').trim();
+  const consultas = Array.from(new Set([textoDescricao, [marca, btu].filter(Boolean).join(' ')])).filter(Boolean);
+  const codigos = partesChaveModeloAlfaNumerico(obterChaveModeloAlfaNumerico(contexto ?? {}));
+  for (const consulta of consultas) {
+    for (const urlBusca of montarUrlsBuscaFonte(fonte, consulta)) {
+      try {
+        const resposta = await fetch(urlBusca, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'ControlS-Hub-PIM/1.0 (busca-descricao)' } });
+        if (!resposta.ok) continue;
+        const html = (await resposta.text()).slice(0, 4_000_000);
+        const candidatos = new Map<string, number>();
+        for (const link of html.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+          const url = new URL(link[1], urlBusca);
+          if (url.hostname !== new URL(urlBusca).hostname || urlEhPaginaNaoProduto(url.toString())) continue;
+          const texto = normalizarTextoModeloBusca(`${url.pathname} ${decodificarTextoHtml(link[2])}`);
+          const score = termos.filter((termo) => texto.includes(termo)).length;
+          if (score >= Math.min(3, termos.length)) candidatos.set(url.toString(), score);
+        }
+        for (const [url, score] of [...candidatos].sort((a, b) => b[1] - a[1]).slice(0, 5)) {
+          const extraido = await extrairAnuncioComparacao(Number(fonte.empresa_id), { anuncio_url: url });
+          const confianca = compararChavesModeloAlfaNumericoValidado(codigos.join('|'), valoresModeloParaValidacao(extraido.dados as Record<string, unknown>, [extraido.modelo, extraido.titulo]), contexto);
+          if (confianca.correspondencias > 0) return { url, score, codigos_encontrados: confianca.codigos_encontrados, busca_utilizada: consulta, tentativa: 0 };
+        }
+      } catch {
+        // Uma tentativa sem codigo confirmado nao produz vinculo.
+      }
+    }
+  }
+  return null;
 }
 
 async function descobrirUrlAnuncioPorModelo(fonte: Record<string, unknown>, chave: string) {
@@ -2227,12 +2413,14 @@ export async function carregarFonteComparacao(empresaId: number, fonteId: number
   );
   if (!fonte) throw new Error('Fonte de comparacao nao encontrada.');
   let url = String(dados.url ?? dados.anuncio_url ?? '').trim();
+  const vinculoManual = dados.vinculo_manual === true && Boolean(url) && Boolean(dados.produto_id);
+  if (vinculoManual && urlEhPaginaNaoProduto(url)) throw new Error('Informe o link especifico do anuncio para o vinculo manual.');
   if (urlEhPaginaNaoProduto(url)) url = '';
   const produtoId = dados.produto_id ? Number(dados.produto_id) : null;
   let chaveProduto = String(dados.chave_original ?? '').trim();
   let resultadoBusca: { url: string; score: number; codigos_encontrados: string[]; codigos_equivalentes?: Record<string, string>; busca_utilizada: string; tentativa: number; marca_confere?: boolean; btu_confere?: boolean } | null = null;
   let buscaPorDescricao = false;
-  const descricaoProduto = String(dados.descricao ?? dados.nome_comercial ?? '').trim();
+  let descricaoProduto = String(dados.descricao ?? dados.nome_comercial ?? '').trim();
   let produtoContexto: Record<string, unknown> = { ...dados };
   if (produtoId && !chaveProduto) {
     const produto = await consultarUm<Record<string, unknown>>(
@@ -2249,12 +2437,13 @@ export async function carregarFonteComparacao(empresaId: number, fonteId: number
     );
     if (produto) produtoContexto = { ...produtoContexto, ...produto };
   }
+  descricaoProduto ||= String(produtoContexto.nome_comercial ?? produtoContexto.descricao_interna ?? '').trim();
   if (!url && chaveProduto) {
     resultadoBusca = await descobrirAnuncioPorModelo(fonte, chaveProduto, produtoContexto);
     url = resultadoBusca?.url ?? '';
   }
-  if (!url && descricaoProduto) {
-    resultadoBusca = await descobrirAnuncioPorDescricao(fonte, descricaoProduto);
+  if (!url && descricaoProduto && dados.buscar_descricao !== false) {
+    resultadoBusca = await descobrirAnuncioPorDescricao(fonte, descricaoProduto, produtoContexto);
     buscaPorDescricao = Boolean(resultadoBusca?.url);
     url = resultadoBusca?.url ?? '';
   }
@@ -2262,7 +2451,7 @@ export async function carregarFonteComparacao(empresaId: number, fonteId: number
   const contextoValidacao = { ...produtoContexto, _fonte_codigo: String(fonte.codigo ?? '').toUpperCase() };
   let extraido = await extrairAnuncioComparacao(empresaId, { anuncio_url: url, chave_original: chaveProduto });
   let confiancaLinkInformado = compararChavesModeloAlfaNumericoValidado(chaveProduto, valoresModeloParaValidacao(extraido.dados as Record<string, unknown>, [extraido.modelo, extraido.titulo]), contextoValidacao);
-  if (chaveProduto && confiancaLinkInformado.percentual === 0 && !buscaPorDescricao) {
+  if (!vinculoManual && chaveProduto && confiancaLinkInformado.percentual === 0 && !buscaPorDescricao && dados.somente_validar_url !== true) {
     const redescoberto = await descobrirAnuncioPorModelo(fonte, chaveProduto, produtoContexto);
     if (redescoberto?.url && redescoberto.url !== url) {
       resultadoBusca = redescoberto;
@@ -2271,8 +2460,8 @@ export async function carregarFonteComparacao(empresaId: number, fonteId: number
       confiancaLinkInformado = compararChavesModeloAlfaNumericoValidado(chaveProduto, valoresModeloParaValidacao(extraido.dados as Record<string, unknown>, [extraido.modelo, extraido.titulo]), contextoValidacao);
     }
   }
-  if (chaveProduto && confiancaLinkInformado.percentual === 0) throw new Error('O anúncio encontrado não confirmou nenhum código do Modelo.');
-  if (dados.anuncio_url && chaveProduto && confiancaLinkInformado.percentual < 100) {
+  if (!vinculoManual && chaveProduto && confiancaLinkInformado.percentual === 0) throw new Error('O anúncio encontrado não confirmou nenhum código do Modelo.');
+  if (!vinculoManual && dados.anuncio_url && chaveProduto && confiancaLinkInformado.percentual < 100) {
     const redescoberto = await descobrirAnuncioPorModelo(fonte, chaveProduto, produtoContexto);
     const correspondenciasAtuais = Number((confiancaLinkInformado as Record<string, unknown>).correspondencias ?? 0);
     if (redescoberto?.url && (redescoberto.url !== url || redescoberto.score > correspondenciasAtuais)) {
@@ -2281,15 +2470,19 @@ export async function carregarFonteComparacao(empresaId: number, fonteId: number
       extraido = await extrairAnuncioComparacao(empresaId, { anuncio_url: url, chave_original: chaveProduto });
     }
   }
-  const regras = (fonte.regras && typeof fonte.regras === 'object' ? fonte.regras : {}) as Record<string, unknown>;
+  const fonteAtualizada = await consultarUm<Record<string, unknown>>('SELECT regras FROM pim_comparacao_fontes WHERE empresa_id = $1 AND id = $2', [empresaId, fonteId]);
+  const contextoAnuncio = validarContextoAnuncio(descricaoProduto, extraido.titulo);
+  if (!vinculoManual && !contextoAnuncio.valido) throw new Error(contextoAnuncio.motivo);
+  const regras = (fonteAtualizada?.regras ?? fonte.regras ?? {}) as Record<string, unknown>;
   const dadosOriginais = (extraido.dados ?? {}) as Record<string, unknown>;
   const deParaAtualizado = await descobrirDeParaConcorrente(empresaId, dadosOriginais, regras);
   const regrasAtualizadas = { ...regras, de_para: deParaAtualizado };
   const dadosMapeados = mapearAtributosConcorrente(dadosOriginais, regrasAtualizadas);
   const candidatosPagina = valoresModeloParaValidacao(dadosOriginais, [extraido.modelo, extraido.titulo]);
   const confiancaPagina = compararChavesModeloAlfaNumericoValidado(chaveProduto, candidatosPagina, contextoValidacao);
-  const codigosEncontrados = Array.from(new Set([...(resultadoBusca?.codigos_encontrados ?? []), ...(confiancaPagina.codigos_encontrados ?? [])]));
-  const codigosEquivalentes = { ...(resultadoBusca?.codigos_equivalentes ?? {}), ...(confiancaPagina.codigos_equivalentes ?? {}) };
+  if (!vinculoManual && chaveProduto && !confiancaPagina.correspondencias) throw new Error('O anuncio final nao confirmou nenhum codigo do Modelo.');
+  const codigosEncontrados = confiancaPagina.codigos_encontrados;
+  const codigosEquivalentes = confiancaPagina.codigos_equivalentes;
   const confiancaModelo = {
     codigos_total: partesChaveModeloAlfaNumerico(chaveProduto).length,
     codigos_encontrados: codigosEncontrados,
@@ -2305,27 +2498,30 @@ export async function carregarFonteComparacao(empresaId: number, fonteId: number
     chave_pagina: candidatosPagina,
     percentual_pagina: confiancaPagina.percentual
   };
-  const dadosPersistidos = {
-    ...dadosOriginais,
-    ...dadosMapeados,
+  const dadosPersistidos = reconstruirDadosComparacao({
     _DADOS_BRUTOS: dadosOriginais,
-    _DEPARA_APLICADO: deParaAtualizado,
-    _DADOS_MAPEADOS: dadosMapeados,
-    _CONFIANCA_MODELO: confiancaModelo
-  };
-  await consultar(
-    `UPDATE pim_comparacao_fontes SET regras = $3::JSONB, alterado_em = NOW() WHERE id = $1 AND empresa_id = $2`,
-    [fonteId, empresaId, JSON.stringify(regrasAtualizadas)]
-  );
-  const registro = await salvarComparacaoAnuncio(empresaId, {
+    _CONFIANCA_MODELO: confiancaModelo,
+    ...(vinculoManual ? { __VINCULO_MANUAL: { confirmado: true, usuario_id: usuarioId, confirmado_em: new Date().toISOString(), referencias_confirmadas: confiancaPagina.correspondencias > 0, aviso: contextoAnuncio.motivo || (confiancaPagina.correspondencias ? '' : 'Nenhuma referencia confirmada automaticamente.') } } : {})
+  }, regrasAtualizadas, DEPARA_CONCORRENTE_PADRAO);
+  const dadosRegistro = {
     ...extraido,
     fonte_id: fonteId,
     produto_id: produtoId,
     chave_original: chaveProduto || extraido.chave_original,
     dados: dadosPersistidos,
     status: 'PENDENTE',
-    origem: 'ANUNCIO_AUTOMATICO'
-  }, usuarioId);
+    origem: vinculoManual ? 'ANUNCIO_MANUAL' : 'ANUNCIO_AUTOMATICO'
+  };
+  if (dados.somente_previsualizar === true) return {
+    fonte: { ...fonte, regras: regrasAtualizadas },
+    registro: { ...dadosRegistro, confiabilidade: confiancaPagina },
+    extraido, dados_mapeados: dadosMapeados, de_para: deParaAtualizado
+  };
+  if (regras.de_para_estrito !== true) await consultar(
+    `UPDATE pim_comparacao_fontes SET regras = $3::JSONB, alterado_em = NOW() WHERE id = $1 AND empresa_id = $2`,
+    [fonteId, empresaId, JSON.stringify(regrasAtualizadas)]
+  );
+  const registro = await salvarComparacaoAnuncio(empresaId, dadosRegistro, usuarioId);
   return { fonte: { ...fonte, regras: regrasAtualizadas }, registro, extraido, dados_mapeados: dadosMapeados, de_para: deParaAtualizado };
 }
 
@@ -2355,6 +2551,17 @@ export async function extrairAnuncioComparacao(empresaId: number, dados: Record<
       ANUNCIO_URL: url,
       __MIDIA_CANDIDATOS: extrairMidiaCandidataHtml(html, url, produtoLd)
     });
+    if (/(^|\.)centralar\.com\.br$/i.test(new URL(url).hostname)) {
+      const componentes = extrairComponentesCentralAr(html);
+      if (componentes.campos.length) {
+        for (const campo of componentes.campos) {
+          if (campoFisicoSemContexto(campo.origem)) delete dadosExtraidos[campo.origem];
+        }
+        Object.assign(dadosExtraidos, componentes.dados);
+        dadosExtraidos.__CAMPOS_COMPONENTES = componentes.campos;
+        dadosExtraidos.__COLETA_COMPONENTES_VERSAO = 1;
+      }
+    }
     const midiaApi = await enriquecerDadosPorApiConcorrente(url, html, produtoLd, dadosExtraidos);
     const midiaAtual = dadosExtraidos.__MIDIA_CANDIDATOS && typeof dadosExtraidos.__MIDIA_CANDIDATOS === 'object'
       ? dadosExtraidos.__MIDIA_CANDIDATOS as Record<string, unknown>
@@ -2385,12 +2592,15 @@ export async function extrairAnuncioComparacao(empresaId: number, dados: Record<
   }
 }
 
-export async function salvarComparacaoAnuncio(empresaId: number, dados: Record<string, unknown>, usuarioId: number) {
+export async function salvarComparacaoAnuncio(empresaId: number, dados: Record<string, unknown>, usuarioId: number|null) {
   const fonteId = Number(dados.fonte_id);
-  const fonte = await consultarUm<{ id: number }>(
-    `SELECT id FROM pim_comparacao_fontes WHERE id = $1 AND empresa_id = $2 AND ativo = TRUE`,
+  const cliente = await banco.connect();
+  try {
+    await cliente.query('BEGIN');
+  const fonte = (await cliente.query(
+    `SELECT id, regras FROM pim_comparacao_fontes WHERE id = $1 AND empresa_id = $2 AND ativo = TRUE FOR SHARE`,
     [fonteId, empresaId]
-  );
+  )).rows[0];
   if (!fonte) throw new Error('Fonte de comparacao nao encontrada.');
   const limitarTexto = (valor: unknown, limite: number) => String(valor ?? '').trim().slice(0, limite);
   const anuncioUrl = String(dados.anuncio_url ?? '').trim();
@@ -2399,10 +2609,10 @@ export async function salvarComparacaoAnuncio(empresaId: number, dados: Record<s
   const produtoId = dados.produto_id ? Number(dados.produto_id) : null;
   let chaveCadastro = '';
   if (produtoId) {
-    const produto = await consultarUm<Record<string, unknown>>(
+    const produto = (await cliente.query(
       `SELECT * FROM produtos WHERE id = $1 AND empresa_id = $2 AND excluido = FALSE`,
       [produtoId, empresaId]
-    );
+    )).rows[0];
     if (!produto) throw new Error('Produto selecionado nao encontrado.');
     chaveCadastro = String(obterChaveModeloAlfaNumerico(produto) ?? '').trim();
   }
@@ -2413,7 +2623,10 @@ export async function salvarComparacaoAnuncio(empresaId: number, dados: Record<s
       { ...dados, _fonte_codigo: String((dados.fonte_codigo ?? dados.codigo_fonte) ?? '').toUpperCase() }
     )
     : { chave_cadastro_normalizada: '', chave_origem_normalizada: normalizarChaveModeloAlfaNumerico(chaveOriginal), correspondencias: 0, total: partesChaveModeloAlfaNumerico(chaveOriginal).length, percentual: 0, exata: false };
-  return consultarUm(
+  const dadosPersistidos = fonte.regras?.de_para_estrito === true
+    ? reconstruirDadosComparacao((dados.dados ?? {}) as Record<string, unknown>, fonte.regras, DEPARA_CONCORRENTE_PADRAO)
+    : dados.dados ?? {};
+  const salvo = (await cliente.query(
     `INSERT INTO pim_comparacao_registros (
       empresa_id, fonte_id, produto_id, chave_original, chave_normalizada, anuncio_url,
       titulo, marca, modelo, dados, confiabilidade, status, origem, alterado_em, criado_por_usuario_id
@@ -2421,6 +2634,7 @@ export async function salvarComparacaoAnuncio(empresaId: number, dados: Record<s
     VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), COALESCE($10, '{}'::JSONB), COALESCE($11, '{}'::JSONB), $12, $13, NOW(), $14)
     ON CONFLICT (empresa_id, fonte_id, produto_id) WHERE produto_id IS NOT NULL DO UPDATE SET
       produto_id = EXCLUDED.produto_id,
+      anuncio_url = EXCLUDED.anuncio_url,
       chave_original = EXCLUDED.chave_original,
       chave_normalizada = EXCLUDED.chave_normalizada,
       titulo = EXCLUDED.titulo,
@@ -2442,13 +2656,21 @@ export async function salvarComparacaoAnuncio(empresaId: number, dados: Record<s
       limitarTexto(dados.titulo, 320),
       limitarTexto(dados.marca, 180),
       limitarTexto(dados.modelo, 220),
-      JSON.stringify(dados.dados ?? {}),
+      JSON.stringify(dadosPersistidos),
       JSON.stringify(confiabilidade),
       String(dados.status ?? 'PENDENTE'),
       String(dados.origem ?? 'MANUAL'),
       usuarioId
-    ]
-  );
+    ])).rows[0];
+    if(produtoId)await garantirImagemPrincipalProduto(cliente,empresaId,produtoId,usuarioId??undefined);
+    await cliente.query('COMMIT');
+    return salvo;
+  } catch (error) {
+    await cliente.query('ROLLBACK');
+    throw error;
+  } finally {
+    cliente.release();
+  }
 }
 
 export async function listarComparacoesProduto(empresaId: number, produtoId?: number) {
@@ -2480,7 +2702,7 @@ export async function listarCoberturaComparacaoConcorrentes(empresaId: number) {
       INNER JOIN pim_comparacao_fontes f ON f.id = r.fonte_id
       WHERE r.empresa_id = $1
         AND f.empresa_id = $1
-        AND f.tipo_fonte = 'CONCORRENTE'
+        AND f.tipo_fonte IN ('CONCORRENTE','FABRICANTE')
         AND f.ativo = TRUE
         AND r.produto_id IS NOT NULL
       ORDER BY r.produto_id, r.fonte_id, r.alterado_em DESC NULLS LAST, r.id DESC
@@ -2491,6 +2713,7 @@ export async function listarCoberturaComparacaoConcorrentes(empresaId: number) {
       fonte_codigo,
       fonte_nome,
       anuncio_url,
+      COALESCE(dados #>> '{__VINCULO_MANUAL,confirmado}', 'false') = 'true' AS vinculo_manual,
       COALESCE(NULLIF(dados #>> '{_CONFIANCA_MODELO,codigos_total}', '')::INTEGER, NULLIF(confiabilidade->>'total', '')::INTEGER, 0) AS codigos_total,
       COALESCE(NULLIF(dados #>> '{_CONFIANCA_MODELO,correspondencias}', '')::INTEGER, NULLIF(confiabilidade->>'correspondencias', '')::INTEGER, 0) AS correspondencias,
       COALESCE(dados #> '{_CONFIANCA_MODELO,codigos_encontrados}', '[]'::JSONB) AS codigos_encontrados,
@@ -2506,21 +2729,53 @@ export async function salvarConsolidadoComparacaoProduto(empresaId: number, prod
   const codigo = String(dados.codigo ?? '').trim();
   const valor = String(dados.valor ?? '').trim();
   if (!codigo) throw new Error('Informe o código do atributo para salvar o Consolidado.');
-  const produto = await consultarUm<Record<string, unknown>>(
-    `SELECT id, fiscal_comercial FROM produtos WHERE id = $1 AND empresa_id = $2 AND excluido = FALSE`,
-    [produtoId, empresaId]
-  );
+  const cliente = await banco.connect();
+  try {
+  await cliente.query('BEGIN');
+  if(Object.prototype.hasOwnProperty.call(dados,'fonte_prioritaria_id')){
+    const id=dados.fonte_prioritaria_id===null?null:Number(dados.fonte_prioritaria_id);
+    if(id!==null&&(!Number.isSafeInteger(id)||(await cliente.query('SELECT 1 FROM pim_comparacao_fontes WHERE empresa_id=$1 AND id=$2 AND ativo',[empresaId,id])).rowCount===0))throw new Error('Fonte prioritária inválida.');
+    const p=(await cliente.query('SELECT fiscal_comercial FROM produtos WHERE empresa_id=$1 AND id=$2 AND NOT excluido FOR UPDATE',[empresaId,produtoId])).rows[0];
+    if(!p)throw new Error('Produto não encontrado.');
+    if((await cliente.query('SELECT 1 FROM pim_revisoes_estado WHERE empresa_id=$1 AND produto_id=$2 AND bloqueado',[empresaId,produtoId])).rowCount)throw new Error('Reabra a revisão antes de alterar a prioridade.');
+    const fiscal=p.fiscal_comercial??{},comparacao=fiscal.ComparacaoConcorrentes??{};
+    await cliente.query('UPDATE produtos SET fiscal_comercial=$3::jsonb,alterado_em=NOW() WHERE empresa_id=$1 AND id=$2',[empresaId,produtoId,JSON.stringify({...fiscal,ComparacaoConcorrentes:{...comparacao,FontePrioritariaId:id}})]);
+    await cliente.query(`INSERT INTO auditorias(empresa_id,usuario_id,modulo_codigo,tipo_evento,tabela_afetada,registro_id,descricao,dados_anteriores,dados_novos) VALUES($1,$2,'CADASTRO_PRODUTO_CENTRAL','PRIORIZAR_FONTE','produtos',$3,'Prioridade da fonte no produto',$4::jsonb,$5::jsonb)`,[empresaId,usuarioId,produtoId,JSON.stringify({fonte_id:comparacao.FontePrioritariaId??null}),JSON.stringify({fonte_id:id})]);
+    await cliente.query('COMMIT');return {fonte_prioritaria_id:id};
+  }
+  if (!(await cliente.query('SELECT 1 FROM atributos WHERE empresa_id = $1 AND codigo = $2 AND ativo = TRUE', [empresaId, codigo])).rowCount) throw new Error('Atributo inexistente ou inativo.');
+  const produto = (await cliente.query<Record<string, unknown>>(
+    `SELECT * FROM produtos WHERE id = $1 AND empresa_id = $2 AND excluido = FALSE FOR UPDATE`, [produtoId, empresaId]
+  )).rows[0];
   if (!produto) throw new Error('Produto/conjunto não encontrado.');
+  if ((await cliente.query('SELECT 1 FROM pim_revisoes_estado WHERE empresa_id=$1 AND produto_id=$2 AND bloqueado', [empresaId,produtoId])).rowCount) throw new Error('Cadastro revisado bloqueado. Reabra a revisao antes de editar o consolidado.');
   const fiscal = produto.fiscal_comercial && typeof produto.fiscal_comercial === 'object' ? produto.fiscal_comercial as Record<string, unknown> : {};
   const comparacao = fiscal.ComparacaoConcorrentes && typeof fiscal.ComparacaoConcorrentes === 'object' ? fiscal.ComparacaoConcorrentes as Record<string, unknown> : {};
   const consolidado = comparacao.Consolidado && typeof comparacao.Consolidado === 'object' ? comparacao.Consolidado as Record<string, unknown> : {};
-  consolidado[codigo] = { valor, origem: 'MANUAL', alterado_em: new Date().toISOString(), alterado_por: usuarioId };
+  const anterior = (consolidado[codigo] ?? {}) as Record<string, unknown>;
+  consolidado[codigo] = {
+    ...anterior,
+    ...atualizarValidacaoConsolidado(anterior, dados, usuarioId),
+    ...(codigo === 'SKU_CJ' ? { valor: String(identificacaoERP(produto, codigo) ?? ''), origem: 'ERP', priorizar_erp: true }
+      : typeof dados.priorizar_erp === 'boolean' ? { priorizar_erp: dados.priorizar_erp }
+      : typeof dados.validado === 'boolean' && priorizaERP(codigo, anterior) ? {}
+      : { valor: typeof dados.validado === 'boolean' ? String(dados.valor ?? anterior.valor ?? '').trim() : valor, origem: 'MANUAL' }),
+    alterado_em: new Date().toISOString(), alterado_por: usuarioId
+  };
   const novoFiscal = { ...fiscal, ComparacaoConcorrentes: { ...comparacao, Consolidado: consolidado } };
-  await consultar(`UPDATE produtos SET fiscal_comercial = $3::JSONB, alterado_em = NOW() WHERE id = $1 AND empresa_id = $2`, [produtoId, empresaId, JSON.stringify(novoFiscal)]);
-  return { codigo, valor, origem: 'MANUAL' };
+  await cliente.query(`UPDATE produtos SET fiscal_comercial = $3::JSONB, alterado_em = NOW() WHERE id = $1 AND empresa_id = $2`, [produtoId, empresaId, JSON.stringify(novoFiscal)]);
+  if (typeof dados.validado === 'boolean') await cliente.query(`INSERT INTO auditorias(empresa_id,usuario_id,modulo_codigo,tipo_evento,tabela_afetada,registro_id,descricao,dados_anteriores,dados_novos) VALUES($1,$2,'CADASTRO_PRODUTO_CENTRAL',$3,'produtos',$4,$5,$6::jsonb,$7::jsonb)`, [empresaId,usuarioId,dados.validado?'VALIDAR_ATRIBUTO':'RETIRAR_VALIDACAO_ATRIBUTO',produtoId,`Validação do atributo ${codigo}`,JSON.stringify({codigo,...anterior}),JSON.stringify({codigo,...consolidado[codigo] as Record<string,unknown>})]);
+  await cliente.query('COMMIT');
+  return { codigo, ...(consolidado[codigo] as Record<string, unknown>) };
+  } catch (error) {
+    await cliente.query('ROLLBACK');
+    throw error;
+  } finally { cliente.release(); }
 }
 
-export async function obterMatrizComparacaoProduto(empresaId: number, produtoId: number) {
+export async function obterMatrizComparacaoProduto(empresaId: number, produtoId: number, cliente?: PoolClient) {
+  const consultar = async <T extends QueryResultRow>(sql: string, parametros: unknown[] = []) => (await (cliente ?? banco).query<T>(sql, parametros)).rows;
+  const consultarUm = async <T extends QueryResultRow>(sql: string, parametros: unknown[] = []) => (await consultar<T>(sql, parametros))[0] ?? null;
   const produto = await consultarUm<Record<string, unknown>>(
     `    SELECT id, codigo_interno, sku_interno, codigo_erp_decis, ean_gtin, mpn, ncm, cest, nome_comercial, descricao_interna, marca, linha, modelo, familia, categoria, tipo_produto, status, peso, altura, largura, comprimento, alterado_em, fiscal_comercial, pendencias_validacao
 
@@ -2533,13 +2788,14 @@ export async function obterMatrizComparacaoProduto(empresaId: number, produtoId:
   const fontes = await consultar(
     `SELECT id, codigo, nome, tipo_fonte, prioridade, url_base
     FROM pim_comparacao_fontes
-    WHERE empresa_id = $1 AND ativo = TRUE AND tipo_fonte = 'CONCORRENTE'
+    WHERE empresa_id = $1 AND ativo = TRUE AND tipo_fonte IN ('CONCORRENTE','FABRICANTE')
     ORDER BY prioridade ASC, nome ASC`,
     [empresaId]
   );
 
   const atributosBrutos = await consultar(
     `SELECT a.codigo, a.nome, COALESCE(ag.nome, 'Atributos ERP') AS grupo, a.tipo_campo, a.unidade_medida, a.ordem,
+      COALESCE((base.regras->>'catalogo_monvizo_planilha')::BOOLEAN, FALSE) AS catalogo_planilha,
       COALESCE(
         (SELECT er.dados->>a.codigo
          FROM pim_comparacao_registros er
@@ -2553,7 +2809,7 @@ export async function obterMatrizComparacaoProduto(empresaId: number, produtoId:
           'fonte_codigo', cf.codigo,
           'fonte_nome', cf.nome,
           'valor', rr.dados->>a.codigo,
-          'anuncio_url', rr.anuncio_url,
+          'anuncio_url', COALESCE(rr.dados#>>ARRAY['_EVIDENCIAS',a.codigo,'url'],rr.anuncio_url),
           'titulo', rr.titulo,
           'status', COALESCE(rr.status, 'SEM_DADO')
         ) ORDER BY cf.prioridade ASC, cf.nome ASC)
@@ -2573,7 +2829,7 @@ export async function obterMatrizComparacaoProduto(empresaId: number, produtoId:
           AND COALESCE(lower(rr.anuncio_url), '') NOT LIKE '%/login%'
           AND COALESCE(lower(rr.anuncio_url), '') NOT LIKE '%/checkout%'
           AND NOT (cf.codigo = 'WEBCONTINENTAL' AND COALESCE(lower(rr.anuncio_url), '') NOT LIKE '%/p%')
-        WHERE cf.empresa_id = $1 AND cf.ativo = TRUE AND cf.tipo_fonte = 'CONCORRENTE'
+        WHERE cf.empresa_id = $1 AND cf.ativo = TRUE AND cf.tipo_fonte IN ('CONCORRENTE','FABRICANTE')
       ), '[]'::JSONB) AS valores_fontes
     FROM pim_comparacao_atributos a
     INNER JOIN pim_comparacao_fontes base ON base.id = a.fonte_id
@@ -2596,12 +2852,14 @@ export async function obterMatrizComparacaoProduto(empresaId: number, produtoId:
 
   const fiscalProduto = produto.fiscal_comercial && typeof produto.fiscal_comercial === 'object' ? produto.fiscal_comercial as Record<string, unknown> : {};
   const comparacaoProduto = fiscalProduto.ComparacaoConcorrentes && typeof fiscalProduto.ComparacaoConcorrentes === 'object' ? fiscalProduto.ComparacaoConcorrentes as Record<string, unknown> : {};
-  const consolidadoManual = comparacaoProduto.Consolidado && typeof comparacaoProduto.Consolidado === 'object' ? comparacaoProduto.Consolidado as Record<string, unknown> : {};
+  const consolidadoManual = { ...(comparacaoProduto.Consolidado && typeof comparacaoProduto.Consolidado === 'object' ? comparacaoProduto.Consolidado as Record<string, unknown> : {}) };
+  consolidadoManual.SKU_CJ = { ...((consolidadoManual.SKU_CJ ?? {}) as Record<string, unknown>),
+    valor: String(identificacaoERP(produto, 'SKU_CJ') ?? ''), origem: 'ERP', priorizar_erp: true };
   const registrosFontes = await consultar(
     `SELECT r.id, r.produto_id, r.fonte_id, f.codigo AS fonte_codigo, f.nome AS fonte_nome, r.anuncio_url, r.titulo, r.marca, r.modelo, r.status, r.origem, r.dados, f.regras
      FROM pim_comparacao_registros r
      INNER JOIN pim_comparacao_fontes f ON f.id = r.fonte_id
-     WHERE r.empresa_id = $1 AND r.produto_id = $2 AND f.tipo_fonte = 'CONCORRENTE'
+     WHERE r.empresa_id = $1 AND r.produto_id = $2 AND f.tipo_fonte IN ('CONCORRENTE','FABRICANTE')
        AND COALESCE(lower(r.anuncio_url), '') NOT LIKE '%/search?%'
        AND COALESCE(lower(r.anuncio_url), '') NOT LIKE '%/busca?%'
        AND COALESCE(lower(r.anuncio_url), '') NOT LIKE '%/catalogsearch/result%'
@@ -2626,7 +2884,8 @@ export async function obterMatrizComparacaoProduto(empresaId: number, produtoId:
     'PESO', 'PESO_LIQUIDO', 'VENDA_PADRAO', 'VENDA_CARTAO', 'VENDA_A_VISTA', 'CFF', 'CFFUSO', 'DISP', 'FIS', 'RES', 'ULTIMA_ALTERACAO'
   ]);
   const registrosComRevisao: Array<Record<string, unknown>> = (registrosFontes as Array<Record<string, unknown>>).map((registro) => {
-    const dadosPersistidos = registro.dados && typeof registro.dados === 'object' ? registro.dados as Record<string, unknown> : {};
+    const regras = (registro.regras ?? {}) as Record<string, unknown>;
+    const dadosPersistidos = reconstruirDadosComparacao((registro.dados ?? {}) as Record<string, unknown>, regras, DEPARA_CONCORRENTE_PADRAO);
     const dadosOriginais = dadosPersistidos._DADOS_BRUTOS && typeof dadosPersistidos._DADOS_BRUTOS === 'object'
       ? dadosPersistidos._DADOS_BRUTOS as Record<string, unknown>
       : dadosPersistidos;
@@ -2634,8 +2893,10 @@ export async function obterMatrizComparacaoProduto(empresaId: number, produtoId:
     const deParaAplicado = dadosPersistidos._DEPARA_APLICADO && typeof dadosPersistidos._DEPARA_APLICADO === 'object'
       ? dadosPersistidos._DEPARA_APLICADO as Record<string, unknown>
       : {};
+    const multiplosAplicados = (dadosPersistidos._DEPARA_MULTIPLOS_APLICADOS ?? {}) as Record<string, string[]>;
     const campos = Object.entries(dados)
-      .filter(([origem]) => origem !== '_DADOS_BRUTOS' && origem !== '_DEPARA_APLICADO' && origem !== '_DADOS_MAPEADOS' && !origem.startsWith('__'))
+      .filter(([origem]) => !origem.startsWith('_'))
+      .filter(([, valor]) => valor !== null && valor !== undefined && String(valor).trim() !== '')
       .map(([origem, valor]) => {
         const destino = String(deParaAplicado[origem] ?? '').trim();
         const mapeado = Boolean(destino) && destinosConhecidosPim.has(destino);
@@ -2643,11 +2904,13 @@ export async function obterMatrizComparacaoProduto(empresaId: number, produtoId:
           origem,
           valor,
           destino_sugerido: mapeado ? destino : '',
+          destinos_sugeridos: (multiplosAplicados[origem] ?? (destino ? [destino] : [])).filter((codigo) => destinosConhecidosPim.has(codigo)),
           status: mapeado ? 'VINCULADO' : 'PENDENTE'
         };
       });
     return {
       ...registro,
+      dados: dadosPersistidos,
       dados_brutos: dados,
       midia_candidata: dadosPersistidos.__MIDIA_CANDIDATOS && typeof dadosPersistidos.__MIDIA_CANDIDATOS === 'object' ? dadosPersistidos.__MIDIA_CANDIDATOS : { imagens: [], manuais: [] },
       campos_mapeados: campos.filter((campo) => campo.status === 'VINCULADO'),
@@ -2655,14 +2918,21 @@ export async function obterMatrizComparacaoProduto(empresaId: number, produtoId:
     };
   });
   const codigosAtributosExistentes = new Set(atributos.map((atributo) => String(atributo.codigo ?? '').trim()));
+  const catalogoPlanilha = atributos.some((atributo) => atributo.catalogo_planilha === true);
   const maiorOrdem = atributos.reduce((maior, atributo) => Math.max(maior, Number(atributo.ordem ?? 0)), 0);
   const atributosComCamposDiretos: Array<Record<string, unknown>> = [
     ...atributos.map((atributo) => {
       const valorDireto = valorDiretoConjunto(produto, String(atributo.codigo ?? ''));
-      return { ...atributo, valor_erp: atributo.valor_erp ?? valorDireto ?? null };
+      const valoresFontes = (Array.isArray(atributo.valores_fontes) ? atributo.valores_fontes : []) as Array<Record<string, unknown>>;
+      return { ...atributo, valor_erp: primeiroValorERP(atributo.valor_erp, valorDireto) ?? null, valores_fontes: valoresFontes.map((valor) => {
+        const registro = registrosComRevisao.find((item) => Number(item.fonte_id) === Number(valor.fonte_id));
+        if (!registro || (registro.regras as Record<string, unknown>)?.de_para_estrito !== true) return valor;
+        const dados = registro.dados as Record<string, unknown>;
+        return { ...valor, valor: normalizarValorConcorrente((dados._DADOS_MAPEADOS as Record<string, unknown>)[String(atributo.codigo)] ?? null) };
+      }) };
     }),
     ...CAMPOS_DIRETOS_CONJUNTO
-      .filter((campo) => !codigosAtributosExistentes.has(campo.codigo))
+      .filter((campo) => !catalogoPlanilha && !codigosAtributosExistentes.has(campo.codigo))
       .map((campo, indice) => ({
         codigo: campo.codigo,
         nome: campo.nome,
@@ -2697,9 +2967,15 @@ export async function obterMatrizComparacaoProduto(empresaId: number, produtoId:
   })));
   const atributosComConsolidado = atributosComCamposDiretos.map((atributo) => ({
     ...atributo,
+    priorizar_erp: priorizaERP(String(atributo.codigo), (consolidadoManual[String(atributo.codigo)] ?? {}) as Record<string, unknown>),
     consolidado_manual: consolidadoManual[String(atributo.codigo)] ?? null
   }));
-  return { produto, fontes, atributos: atributosComConsolidado, consolidado: consolidadoManual, registros_fontes: registrosComRevisao, pendencias_de_para: pendencias };
+  const revisao = await consultarUm<Record<string, unknown>>(`SELECT e.*,r.snapshot FROM pim_revisoes_estado e JOIN pim_revisoes_cadastro r ON r.id=e.revisao_id WHERE e.empresa_id=$1 AND e.produto_id=$2`,[empresaId,produtoId]);
+  const camposRevisados = ((revisao?.snapshot as Record<string, unknown> | undefined)?.atributos ?? []) as Array<Record<string, unknown>>;
+  const imagemPrincipal=await consultarUm<Record<string,unknown>>(`SELECT a.url,a.nome FROM ativos_digitais a JOIN ativos_digitais_produtos_vinculos v ON v.ativo_digital_id=a.id
+    WHERE a.empresa_id=$1 AND v.produto_id=$2 AND v.principal AND a.status='ATIVO' AND a.tipo LIKE 'IMAGEM%' ORDER BY v.ordem,a.id LIMIT 1`,[empresaId,produtoId]);
+  return { produto, fontes, atributos: atributosComConsolidado, consolidado: consolidadoManual, registros_fontes: registrosComRevisao, pendencias_de_para: pendencias,imagem_principal:imagemPrincipal,fonte_prioritaria_id:comparacaoProduto.FontePrioritariaId??null,
+    revisao_bloqueada: revisao?.bloqueado === true, consolidado_revisado: Object.fromEntries(camposRevisados.map(c=>[String(c.codigo),String(c.valor??'')])) };
 }
 
 export async function listarScoreCanais(empresaId: number) {
@@ -2741,12 +3017,13 @@ export async function listarAssets(empresaId: number, busca?: string) {
   );
 }
 
-export async function listarCandidatosMidiaProduto(empresaId: number, produtoId: number) {
+export async function listarCandidatosMidiaProduto(empresaId: number, produtoId: number, cliente?: PoolClient) {
+  const consultar = async <T extends QueryResultRow>(sql: string, parametros: unknown[] = []) => (await (cliente ?? banco).query<T>(sql, parametros)).rows;
   const registros = await consultar<Record<string, unknown>>(
     `SELECT r.id AS registro_id, r.produto_id, r.fonte_id, f.codigo AS fonte_codigo, f.nome AS fonte_nome, r.anuncio_url, r.titulo, r.marca, r.modelo, r.dados->'__MIDIA_CANDIDATOS' AS midia
      FROM pim_comparacao_registros r
      INNER JOIN pim_comparacao_fontes f ON f.id = r.fonte_id
-     WHERE r.empresa_id = $1 AND r.produto_id = $2 AND f.tipo_fonte = 'CONCORRENTE'
+     WHERE r.empresa_id = $1 AND r.produto_id = $2 AND f.tipo_fonte IN ('CONCORRENTE','FABRICANTE','MANUAL')
        AND r.dados ? '__MIDIA_CANDIDATOS'
      ORDER BY f.prioridade ASC, f.nome ASC, r.id DESC`,
     [empresaId, produtoId]
@@ -2781,6 +3058,8 @@ export async function listarCandidatosMidiaProduto(empresaId: number, produtoId:
 }
 
 export async function salvarAsset(empresaId: number, dados: Record<string, unknown>, usuarioId: number) {
+  const produtosBloqueados = Array.isArray(dados.produto_ids) ? dados.produto_ids.map(Number).filter(Number.isSafeInteger) : [];
+  if(produtosBloqueados.length && (await consultar('SELECT 1 FROM pim_revisoes_estado WHERE empresa_id=$1 AND produto_id=ANY($2::bigint[]) AND bloqueado',[empresaId,produtosBloqueados])).length) throw new Error('Cadastro revisado bloqueado. Reabra a revisao antes de alterar imagens ou manuais.');
   const asset = await consultarUm(
     `INSERT INTO ativos_digitais (empresa_id, nome, tipo, arquivo, url, texto_alternativo, ordem, status, tags, marca, modelo, criado_por_usuario_id)
     VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 0), COALESCE($8, 'ATIVO'), $9, $10, $11, $12)

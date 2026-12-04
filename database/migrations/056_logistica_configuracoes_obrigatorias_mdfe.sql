@@ -1,0 +1,33 @@
+-- CONTROL S HUB
+-- Logistica: parametros obrigatorios para emissao automatica de MDF-e.
+
+BEGIN;
+
+UPDATE logistica_configuracoes
+SET valor = valor
+  || '{
+    "MDFE_EMITENTE_CNPJ":"",
+    "MDFE_EMITENTE_RAZAO_SOCIAL":"",
+    "MDFE_EMITENTE_NOME_FANTASIA":"",
+    "MDFE_TIPO_EMITENTE":"2",
+    "MDFE_MODAL":"1",
+    "MDFE_TIPO_TRANSPORTADOR":"2",
+    "MDFE_RNTRC":"",
+    "MDFE_TIPO_RODADO":"01",
+    "MDFE_TIPO_CARROCERIA":"00",
+    "MDFE_UF_LICENCIAMENTO":"",
+    "MDFE_TARA_KG":"0",
+    "MDFE_CAPACIDADE_KG":"0",
+    "MDFE_CAPACIDADE_M3":"0",
+    "MDFE_TIPO_CARGA":"05",
+    "MDFE_PRODUTO_PREDOMINANTE":"MERCADORIAS",
+    "MDFE_CODIGO_MUNICIPIO_DESCARGA_PADRAO":"",
+    "MDFE_MUNICIPIO_DESCARGA_PADRAO":"",
+    "MDFE_RESPONSAVEL_SEGURO":"1",
+    "MDFE_SEGURADORA_NOME":"",
+    "MDFE_SEGURADORA_CNPJ":"",
+    "MDFE_NUMERO_APOLICE":""
+  }'::JSONB
+WHERE chave = 'LOGISTICA_GERAL';
+
+COMMIT;

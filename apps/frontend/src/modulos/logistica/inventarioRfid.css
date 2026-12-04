@@ -1,0 +1,21 @@
+.rfidInventario { display: grid; gap: 16px; padding: 16px; color: #152b40; }
+.rfidCabecalho { display: flex; align-items: flex-start; gap: 12px; }
+.rfidCabecalho p { margin: 4px 0 0; }
+.rfidAcoes { flex-wrap: wrap; align-items: center; }
+.rfidAcoes small { flex-basis: 100%; }
+.rfidTotais { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 0; }
+.rfidTotais div, .rfidAlvo { border: 1px solid #cadce9; border-radius: 8px; padding: 10px; background: #f1f7fb; }
+.rfidTotais dt { font-size: 0.85rem; }
+.rfidTotais dd { margin: 4px 0 0; font-size: 1.3rem; font-weight: 700; }
+.rfidFiltros, .rfidAlvo { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.rfidFiltros label { display: grid; gap: 4px; flex: 1 1 190px; }
+.rfidFiltros input, .rfidFiltros select, .rfidAlvo input { width: 100%; min-width: 0; padding: 8px; }
+.rfidAlvo input { flex: 1 1 220px; }
+.rfidAlvo small { flex-basis: 100%; }
+.rfidTabela .rfidEpc { overflow-wrap: anywhere; white-space: normal; font-family: monospace; color: #173b58; }
+.rfidTabela tr.rfidSelecionada > td { background: #e3f1fa; }
+@media (max-width: 520px) {
+  .rfidInventario { padding: 10px; gap: 12px; }
+  .rfidTotais dt { font-size: 0.75rem; }
+  .rfidTabela td { overflow-wrap: anywhere; }
+}

@@ -13,3 +13,19 @@ dist-instalador/
 backend-*.log
 logs_*.txt
 VALIDACAO_BUILD.txt
+
+# Arquivos locais e operacionais
+.env.*
+!.env.example
+!.env.windows.example
+*.sqlite
+*.sqlite3
+*.pfx
+*.p12
+*.pem
+backups/
+logs/
+output/
+outputs/
+temp/
+tmp/

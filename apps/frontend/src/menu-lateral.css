@@ -1,0 +1,40 @@
+.appShell:not(.compacta) #menu-lateral-hub nav :is(button, a.menuLink),
+.appShell:not(.compacta) #menu-lateral-hub .menuGrupoModulo summary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  gap: 8px;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 800;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.appShell:not(.compacta) #menu-lateral-hub nav :is(button, a.menuLink) svg,
+.appShell:not(.compacta) #menu-lateral-hub .menuGrupoModulo summary svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+}
+
+/* Navegação nativa: nova guia, Ctrl/clique e acesso por teclado. */
+:where(#menu-lateral-hub nav a.menuLink) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+#menu-lateral-hub nav a.menuLink:focus-visible {
+  outline: 2px solid var(--verde);
+  outline-offset: 2px;
+}

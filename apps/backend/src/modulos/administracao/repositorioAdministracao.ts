@@ -45,6 +45,7 @@ export type PerfilCadastro = {
 };
 
 export type UsuarioCadastro = {
+  codigo_usuario_decis?: number | null;
   perfil_id?: number | null;
   nome: string;
   email: string;
@@ -167,7 +168,19 @@ export async function listarCodigosPermissaoUsuario(usuarioId: number, empresaId
     const acoes = await consultar<{ codigo: string }>(
       `SELECT codigo
       FROM acoes
-      WHERE ativo = TRUE`
+      WHERE ativo = TRUE
+        AND (codigo <> 'BI_VISUALIZAR_AMAZON' OR $3::BOOLEAN OR EXISTS (
+          SELECT 1 FROM perfis_permissoes pp
+          JOIN perfis p ON p.id=pp.perfil_id AND p.ativo AND NOT p.excluido
+          WHERE pp.perfil_id=$1 AND pp.acao_id=acoes.id AND pp.permitido
+            AND (pp.empresa_id=$2 OR pp.empresa_id IS NULL)
+        ))
+      UNION
+      SELECT CASE me.codigo WHEN 'LOGISTICA_WORKFLOW' THEN 'LOGISTICA_WORKFLOW_CONSULTAR' WHEN 'LOGISTICA_WORKFLOW_COMPRAS' THEN 'LOGISTICA_WORKFLOW_COMPRAS_CONSULTAR' WHEN 'BI_CONFIG_AMAZON' THEN 'BI_CONFIGURAR_AMAZON' WHEN 'LOGISTICA_VEICULOS_TRANSPORTADORA' THEN 'LOGISTICA_VEICULOS_TRANSPORTADORA' ELSE 'BI_WORKFLOW_CONSULTAR' END
+      FROM perfis_permissoes pp JOIN menus me ON me.id=pp.menu_id AND me.ativo
+      WHERE pp.perfil_id=$1 AND (pp.empresa_id=$2 OR pp.empresa_id IS NULL) AND pp.permitido
+        AND me.codigo IN ('LOGISTICA_WORKFLOW','LOGISTICA_WORKFLOW_COMPRAS','BI_WORKFLOW','BI_CONFIG_AMAZON','LOGISTICA_VEICULOS_TRANSPORTADORA')`,
+      [usuario.perfil_id, empresaId, usuario.superadmin]
     );
     return acoes.map((acao) => acao.codigo);
   }
@@ -183,7 +196,13 @@ export async function listarCodigosPermissaoUsuario(usuarioId: number, empresaId
     WHERE pp.perfil_id = $1
       AND (pp.empresa_id = $2 OR pp.empresa_id IS NULL)
       AND pp.permitido = TRUE
-      AND a.ativo = TRUE`,
+      AND a.ativo = TRUE
+      AND a.codigo NOT IN ('LOGISTICA_WORKFLOW_CONSULTAR','BI_WORKFLOW_CONSULTAR','BI_CONFIGURAR_AMAZON')
+    UNION
+    SELECT CASE me.codigo WHEN 'LOGISTICA_WORKFLOW' THEN 'LOGISTICA_WORKFLOW_CONSULTAR' WHEN 'LOGISTICA_WORKFLOW_COMPRAS' THEN 'LOGISTICA_WORKFLOW_COMPRAS_CONSULTAR' WHEN 'BI_CONFIG_AMAZON' THEN 'BI_CONFIGURAR_AMAZON' WHEN 'LOGISTICA_VEICULOS_TRANSPORTADORA' THEN 'LOGISTICA_VEICULOS_TRANSPORTADORA' ELSE 'BI_WORKFLOW_CONSULTAR' END
+    FROM perfis_permissoes pp JOIN menus me ON me.id=pp.menu_id AND me.ativo
+    WHERE pp.perfil_id=$1 AND (pp.empresa_id=$2 OR pp.empresa_id IS NULL) AND pp.permitido
+      AND me.codigo IN ('LOGISTICA_WORKFLOW','LOGISTICA_WORKFLOW_COMPRAS','BI_WORKFLOW','BI_CONFIG_AMAZON','LOGISTICA_VEICULOS_TRANSPORTADORA')`,
     [usuario.perfil_id, empresaId]
   );
 
@@ -338,6 +357,9 @@ export async function salvarPerfil(dados: PerfilCadastro, usuarioId: number) {
       descricao = EXCLUDED.descricao,
       administrador = EXCLUDED.administrador,
       ativo = EXCLUDED.ativo,
+      excluido = FALSE,
+      excluido_em = NULL,
+      excluido_por_usuario_id = NULL,
       alterado_em = NOW(),
       alterado_por_usuario_id = $6
     RETURNING *`,
@@ -375,6 +397,8 @@ export async function listarUsuariosAdministracao() {
       u.administrador,
       u.superadmin,
       u.configuracao_email_padrao_id,
+      u.perfil_id,
+      u.codigo_usuario_decis,
       u.ultimo_acesso_em,
       p.nome AS perfil_nome
     FROM usuarios u
@@ -385,6 +409,7 @@ export async function listarUsuariosAdministracao() {
 }
 
 export async function salvarUsuario(dados: UsuarioCadastro, usuarioId: number) {
+  if(dados.codigo_usuario_decis!=null&&(!Number.isInteger(Number(dados.codigo_usuario_decis))||Number(dados.codigo_usuario_decis)<=0))throw new Error('Informe um código de usuário Decis inteiro e maior que zero.');
   const usuario = await consultarUm<{ id: number }>(
     `INSERT INTO usuarios (
       perfil_id,
@@ -396,11 +421,13 @@ export async function salvarUsuario(dados: UsuarioCadastro, usuarioId: number) {
       superadmin,
       configuracao_email_padrao_id,
       alterar_senha_proximo_login,
-      criado_por_usuario_id
+      criado_por_usuario_id,
+      codigo_usuario_decis
     )
-    VALUES ($1, $2, LOWER($3), CRYPT(COALESCE(NULLIF($4, ''), 'controls'), GEN_SALT('bf')), COALESCE($5, TRUE), COALESCE($6, FALSE), COALESCE($7, FALSE), $8, CASE WHEN NULLIF($4, '') IS NOT NULL THEN TRUE ELSE FALSE END, $9)
+    VALUES ($1, $2, LOWER($3), CRYPT(COALESCE(NULLIF($4, ''), 'controls'), GEN_SALT('bf')), COALESCE($5, TRUE), COALESCE($6, FALSE), COALESCE($7, FALSE), $8, CASE WHEN NULLIF($4, '') IS NOT NULL THEN TRUE ELSE FALSE END, $9, $10)
     ON CONFLICT (email) DO UPDATE SET
       perfil_id = EXCLUDED.perfil_id,
+      codigo_usuario_decis = CASE WHEN $11 THEN EXCLUDED.codigo_usuario_decis ELSE usuarios.codigo_usuario_decis END,
       nome = EXCLUDED.nome,
       senha_hash = CASE
         WHEN NULLIF($4, '') IS NOT NULL THEN CRYPT($4, GEN_SALT('bf'))
@@ -426,7 +453,9 @@ export async function salvarUsuario(dados: UsuarioCadastro, usuarioId: number) {
       dados.administrador ?? false,
       dados.superadmin ?? false,
       dados.configuracao_email_padrao_id ?? null,
-      usuarioId
+      usuarioId,
+      dados.codigo_usuario_decis ?? null,
+      Object.prototype.hasOwnProperty.call(dados,'codigo_usuario_decis')
     ]
   );
 
@@ -531,7 +560,15 @@ export async function listarPermissoesPerfil(perfilId: number, empresaId: number
       a.id AS referencia_id,
       a.codigo,
       a.nome,
-      NULL::TEXT AS modulo_codigo,
+      CASE
+        WHEN a.codigo LIKE 'BI_%' OR a.codigo = 'VISUALIZAR_BUSINESS_INTELLIGENCE' THEN 'BUSINESS_INTELLIGENCE'
+        WHEN a.codigo LIKE 'PIM_%' OR a.codigo LIKE '%_PIM' OR a.codigo LIKE '%PRODUTO_CENTRAL%' THEN 'CADASTRO_PRODUTO_CENTRAL'
+        WHEN a.codigo LIKE 'FROTA_%' THEN 'FROTA'
+        WHEN a.codigo LIKE 'LOGISTICA_%' THEN 'LOGISTICA'
+        WHEN a.codigo LIKE '%COTACAO%' OR a.codigo LIKE '%FRETE%' OR a.codigo LIKE '%TRANSPORTADORA%' THEN 'COTACAO_FRETE'
+        WHEN a.codigo LIKE '%USUARIO%' OR a.codigo LIKE '%PERFIL%' OR a.codigo LIKE '%EMPRESA%' OR a.codigo LIKE '%AUDITORIA%' OR a.codigo LIKE '%EMAIL%' THEN 'ADMINISTRACAO'
+        ELSE 'SISTEMA'
+      END AS modulo_codigo,
       NULL::TEXT AS menu_codigo,
       EXISTS (
         SELECT 1

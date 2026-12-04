@@ -1,0 +1,5 @@
+import {readFile} from 'node:fs/promises';
+for(const l of (await readFile(new URL('../.env',import.meta.url),'utf8')).split(/\r?\n/)){const m=l.match(/^([A-Z_][A-Z0-9_]*)=(.*)$/);if(m&&!process.env[m[1]])process.env[m[1]]=m[2].trim().replace(/^['"]|['"]$/g,'');}
+process.env.BANCO_URL??=process.env.DATABASE_URL;
+const {banco}=await import('../apps/backend/dist/banco/conexao.js');
+try{await banco.query(await readFile(new URL('../database/migrations/087_logistica_validacao_leituras.sql',import.meta.url),'utf8'));const regras=(await banco.query("SELECT c.empresa_id,c.valor->'regras' AS regras FROM logistica_configuracoes c JOIN modulos m ON m.id=c.modulo_id AND m.codigo='LOGISTICA' WHERE c.chave='IDENTIFICACAO_PRODUTOS' ORDER BY c.empresa_id")).rows;console.log(JSON.stringify({regras,migracao:87,status:'OK',vinculos:Number((await banco.query('SELECT COUNT(*) AS n FROM logistica_identificacoes_wms')).rows[0].n)}));}catch(e){console.error(e.message);process.exitCode=1;}finally{await banco.end();}

@@ -1,0 +1,92 @@
+.capturaProduto {
+  max-width: 720px;
+  margin: auto;
+  color: #18364b;
+}
+
+.capturaProduto > p {
+  line-height: 1.6;
+}
+
+.capturaProdutoJanela {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  min-height: 180px;
+  border-radius: 12px;
+  background: #0c2030;
+}
+
+.capturaProdutoJanela video,
+.capturaProdutoJanela img {
+  display: block;
+  width: 100%;
+  max-height: 55vh;
+  object-fit: contain;
+}
+
+.capturaProdutoJanela > span {
+  position: absolute;
+  padding: 10px;
+  color: #fff;
+  background: #102d45d9;
+  border-radius: 8px;
+}
+
+.capturaProdutoAcoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.capturaProdutoAcoes button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  border-radius: 10px;
+  padding: 12px 18px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.capturaProdutoAcoes button.primary {
+  border: 1px solid #147b5f;
+  background: #147b5f;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.capturaProdutoAcoes button.ghost {
+  border: 1px solid #bdcbd8;
+  background: #f3f7fa;
+  color: #203b53;
+}
+
+.capturaProdutoAcoes button:disabled {
+  cursor: default;
+  opacity: .55;
+}
+
+.capturaProdutoAcoes button:focus-visible {
+  outline: 2px solid #226891;
+  outline-offset: 2px;
+}
+
+.capturaProdutoErro {
+  padding: 12px;
+  border: 1px solid #ecc5be;
+  border-radius: 8px;
+  background: #fff0ec;
+  color: #932c20;
+}
+
+@media (max-width: 600px) {
+  .capturaProdutoAcoes button {
+    flex: 1;
+  }
+}

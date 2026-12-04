@@ -1,0 +1,21 @@
+.apEstoqueAtual{padding:18px;background:#f1f7fa;border:1px solid #cfdee8;border-radius:13px;margin:19px 0}.apEstoqueAtual h3{margin:0 0 14px;font-size:16px}.apEstoqueAtual>div{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #d9e6ed;font-size:13px}.apEstoqueAtual strong{color:#146347;white-space:nowrap}.apMovConfirmada{text-align:left;border:1px solid #badbca;background:#fff;border-radius:14px;margin:20px 0;overflow:hidden}.apMovConfirmada>header{display:flex;gap:12px;padding:18px;background:#eaf7ef;color:#166446;align-items:flex-start}.apMovConfirmada>header>svg{flex-shrink:0;margin-top:3px}.apMovConfirmada h3{margin:0;font-size:19px;line-height:1.4}.apMovConfirmada>header p{margin:7px 0 0;font-size:13px;color:#426b59}
+.apMovIdentificacao {
+  display: grid;
+  gap: 6px;
+  margin: 12px 18px;
+  font-size: 12px;
+}
+.apMovIdentificacao > div {
+  display: grid;
+  grid-template-columns: minmax(86px, auto) minmax(0, 1fr);
+  gap: 8px;
+}
+.apMovIdentificacao dd {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.apMovIdentificacao dd span {
+  display: block;
+}
+.apMovTrajeto{display:grid;grid-template-columns:1fr 24px 1fr;gap:14px;align-items:center;padding:18px}.apMovTrajeto>div{display:grid;gap:7px;padding:13px;border:1px solid #d8e5ec;border-radius:10px;min-width:0}.apMovTrajeto small{font-size:11px;color:#6d8390;text-transform:uppercase;letter-spacing:.5px}.apMovTrajeto strong{font-size:14px;color:#19475a;line-height:1.5}.apMovTrajeto span{display:flex;align-items:center;gap:5px;font-size:12px;color:#526e7e;overflow-wrap:anywhere}.apMovTabela{overflow:auto;padding:0 18px}.apMovTabela table{width:100%;border-collapse:collapse;font-size:13px}.apMovTabela th,.apMovTabela td{padding:12px 9px;text-align:left;border-bottom:1px solid #dce7ed;white-space:normal}.apMovTabela th{background:#f3f7fa;font-size:11px;color:#576f7f}.apMovTabela .entrada{color:#126d46}.apMovTabela .saida{color:#a43c32}.apMovLegenda{display:block;padding:12px 18px;font-size:11px;line-height:1.6;color:#607c8c}.apMovConfirmada>footer{display:flex;gap:16px;flex-wrap:wrap;background:#f6faf8;padding:13px 18px;font-size:12px;color:#507263}.apMovPendente{text-align:left;padding:18px;margin:18px 0;border:1px solid #ead6ac;border-radius:12px;background:#fff9ec;color:#795b21}@media(max-width:700px){.apMovConfirmada h3{font-size:18px}.apMovTrajeto{grid-template-columns:1fr;padding:14px}.apMovTrajeto>svg{transform:rotate(90deg);justify-self:center}.apMovTabela{padding:0 14px}.apMovTabela table,.apMovTabela tbody{display:block}.apMovTabela thead{display:none}.apMovTabela tr{display:block;border:1px solid #d7e5eb;border-radius:10px;margin-bottom:10px;padding:6px;background:#fbfdff}.apMovTabela td{display:grid;grid-template-columns:105px 1fr;gap:7px;border:0;padding:7px;font-size:13px}.apMovTabela td:before{content:attr(data-label);font-size:11px;color:#698291}.apMovConfirmada>footer{display:grid;gap:8px}.apMovConfirmada>header{padding:16px 14px}.apEstoqueAtual>div{flex-wrap:wrap}.apMovTrajeto strong{overflow-wrap:anywhere}}

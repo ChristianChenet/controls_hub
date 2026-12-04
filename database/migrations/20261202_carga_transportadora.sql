@@ -1,0 +1,1 @@
+ALTER TABLE logistica_cargas ADD COLUMN IF NOT EXISTS carga_transportadora BOOLEAN NOT NULL DEFAULT FALSE;

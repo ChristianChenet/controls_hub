@@ -1,3 +1,11 @@
+import {requisitarWms as consultarWmsCadastro} from './servicos/api';
+import './usuarios-cadastro.css';
+import {filtrarExatoOuContem as filtrarUsuariosExato} from './servicos/pesquisa';
+import {ModalWms} from './componentes/ModalWms';
+import {LocaisUsuarioBalanco} from './modulos/logistica/BalancoWms';
+import {configurarNavegacaoMobile,podeVerConfiguracoesLogistica} from './modulos/logistica/navegacaoMobile';
+import './logistica-mobile.css';
+import {ExportarExcel} from './componentes/ExportarExcel';
 import {
     BarChart3,
   Boxes,
@@ -17,10 +25,12 @@ import {
 
   ShieldCheck,
   Truck,
-  Users
+  Users,
+  WalletCards
 } from 'lucide-react';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode, UIEvent } from 'react';
+import * as XLSX from 'xlsx';
 
 
 
@@ -38,7 +48,7 @@ async function obterSessaoAtualLocal() {
   const payload = await resposta.json().catch(() => null);
 
   if (!resposta.ok || payload?.sucesso === false) {
-    throw new Error(payload?.erro?.mensagem ?? payload?.message ?? 'Sessão inválida ou expirada.');
+    throw Object.assign(new Error(payload?.erro?.mensagem ?? payload?.message ?? 'Sessão inválida ou expirada.'),{status:resposta.status});
   }
 
   return payload?.dados ?? payload;
@@ -47,7 +57,9 @@ async function obterSessaoAtualLocal() {
 
 import {
   buscarFonteDasTelas,
+  buscarFiltrosDashboardCotacao,
   buscarIndicadoresCotacao,
+  buscarIdentidadePortalTransportadora,
   buscarCotacaoPublica,
   adicionarTransportadoraCotacao,
   alterarEtapaCotacao,
@@ -55,6 +67,7 @@ import {
   EmpresaUsuario,
   alterarSenhaLogin,
   entrar,
+  entrarPortalTransportadora,
   excluirEmpresa,
   excluirEtapa,
   excluirPerfil,
@@ -65,6 +78,7 @@ import {
   FonteTela,
   validarCredenciaisLogin,
   gerarNovoLinkCotacao,
+  gerarAcessoPortalTransportadora,
   enviarCotacoesMassa,
   listarAuditorias,
   listarConfiguracoesEmail,
@@ -80,9 +94,12 @@ import {
   listarPermissoesPerfil,
   listarPerfis,
   listarTransportadoras,
+  listarCotacoesPortalTransportadora,
+  listarPendenciasPortalTransportadoraInterno,
   listarUsuarios,
   obterCotacao,
   obterMinhaConfiguracaoEmail,
+  obterSessaoPortalTransportadora,
   obterStatusN8n,
   obterStatusIntegracaoFrota,
   prepararEnvioMassa,
@@ -123,6 +140,7 @@ import {
   PainelPimGenerico,
   ProdutosPim
 } from './modulos/cadastro_produto_central/Pim';
+import { AprovacaoCadastro } from './modulos/cadastro_produto_central/AprovacaoCadastro';
 
 const CHAVE_FILTROS_KANBAN = 'controlSHubKanbanFiltros';
 
@@ -135,8 +153,11 @@ function lerFiltrosKanbanSalvos(): Record<string, any> {
 }
 import {
   BiConsultasEditor,
+  BiContasReceberFinanceiro,
+  BiDepartamentosAuxiliares,
   BiFontesDados,
   BiLogsExecucao,
+  BiMotoristasPessoas,
   BiSemPermissao,
   BiTemplates,
   BusinessIntelligenceDashboards,
@@ -153,6 +174,18 @@ import {
   permissoesMenuFrota,
   TelaFrota
 } from './modulos/frota/Frota';
+import {
+  LogoLogistica,
+  menusLogistica,
+  ModuloLogistica,
+  permissoesMenuLogistica,
+  TelaLogistica
+} from './modulos/logistica/Logistica';
+
+import './menu-lateral.css';
+import { DashboardMarketplace } from './DashboardMarketplace';
+import { ConfiguracaoAmazon } from './ConfiguracaoAmazon';
+
 
 type TelaAtual =
   | 'dashboard'
@@ -188,14 +221,27 @@ type TelaAtual =
   | 'pimIntegracoes'
   | 'pimAuditoria'
   | 'pimConfiguracoes'
+  | 'pimUsuarios'
+  | 'pimPerfis'
+  | 'pimDireitos'
+  | 'biWorkflow'
   | 'biDashboards'
   | 'biFontesDados'
   | 'biConsultas'
   | 'biTemplates'
   | 'biLogs'
-  | TelaFrota;
+  | 'biDepartamento'
+  | 'biMotoristaPessoa'
+  | 'biContasReceber'
+  | 'biAmazon'
+  | 'biAmazonConfig'
+  | 'biUsuarios'
+  | 'biPerfis'
+  | 'biDireitos'
+  | TelaFrota
+  | TelaLogistica;
 
-type ModuloAtual = 'cotacao_frete' | 'cadastro_produto_central' | 'business_intelligence' | 'frota' | 'km_mobile';
+type ModuloAtual = 'cotacao_frete' | 'cadastro_produto_central' | 'business_intelligence' | 'frota' | 'km_mobile' | 'logistica';
 
 type DetalheCotacaoNormalizado = {
   cotacao: RegistroGenerico;
@@ -218,20 +264,30 @@ const menus: { id: TelaAtual; nome: string; icone: typeof LayoutDashboard }[] = 
   { id: 'empresas' as TelaAtual, nome: 'Empresas', icone: Building2 },
   { id: 'usuarios' as TelaAtual, nome: 'Usuários', icone: Users },
   { id: 'perfis' as TelaAtual, nome: 'Perfis e Direitos', icone: ShieldCheck },
-  { id: 'direitos' as TelaAtual, nome: 'Matriz de Permissões', icone: ShieldCheck },
+  { id: 'direitos' as TelaAtual, nome: 'Permissões', icone: ShieldCheck },
   { id: 'auditoria' as TelaAtual, nome: 'Auditoria', icone: FileCode2 },
   { id: 'emailConfiguracoes' as TelaAtual, nome: 'Config. E-mail', icone: Settings },
   { id: 'configuracoes' as TelaAtual, nome: 'Configurações', icone: Settings }
 ];
 
-const menusCadastroProduto: { id: TelaAtual; nome: string; icone: typeof LayoutDashboard }[] = [
+const menusAdminModulo: { id: TelaAtual; nome: string; icone: typeof LayoutDashboard }[] = [
+  { id: 'usuarios' as TelaAtual, nome: 'Usuários', icone: Users },
+  { id: 'perfis' as TelaAtual, nome: 'Perfis e Direitos', icone: ShieldCheck },
+  { id: 'direitos' as TelaAtual, nome: 'Permissões', icone: ShieldCheck }
+];
+
+const menusCadastroProduto: { id: TelaAtual; nome: string; icone: typeof LayoutDashboard; grupo?: string }[] = [
   { id: 'pimDashboard' as TelaAtual, nome: 'Dashboard', icone: LayoutDashboard },
   { id: 'pimConjuntos' as TelaAtual, nome: 'Conjuntos', icone: Boxes },
   { id: 'pimAtributos' as TelaAtual, nome: 'Atributos', icone: SlidersHorizontal },
   { id: 'pimCanais' as TelaAtual, nome: 'Plataformas', icone: Globe2 },
   { id: 'pimConcorrentesDePara' as TelaAtual, nome: 'Concorrentes', icone: Globe2 },
   { id: 'pimConcorrentes' as TelaAtual, nome: 'Enriquecimento', icone: Sparkles },
-  { id: 'pimConfiguracoes' as TelaAtual, nome: 'Configurações', icone: Settings }
+  { id: 'pimAprovacoes' as TelaAtual, nome: 'Aprovação', icone: ShieldCheck },
+  { id: 'pimUsuarios' as TelaAtual, nome: 'Usuários', icone: Users, grupo: 'Configurações' },
+  { id: 'pimPerfis' as TelaAtual, nome: 'Perfis e Direitos', icone: ShieldCheck, grupo: 'Configurações' },
+  { id: 'pimDireitos' as TelaAtual, nome: 'Permissões', icone: ShieldCheck, grupo: 'Configurações' },
+  { id: 'pimConfiguracoes' as TelaAtual, nome: 'Parâmetros', icone: Settings, grupo: 'Configurações' }
 ];
 
 const permissoesPorMenu: Partial<Record<TelaAtual, string[]>> = {
@@ -266,11 +322,14 @@ const permissoesMenuPim: Partial<Record<TelaAtual, string[]>> = {
   pimSqlCargas: ['PIM_VISUALIZAR_IMPORTACAO', 'PIM_IMPORTAR', 'IMPORTAR_PLANILHA_PIM'],
   pimAssets: ['PIM_VISUALIZAR_ASSETS', 'GERENCIAR_IMAGENS_PIM'],
   pimWorkflows: ['PIM_VISUALIZAR_WORKFLOW', 'VISUALIZAR_CADASTRO_PRODUTO_CENTRAL'],
-  pimAprovacoes: ['PIM_VISUALIZAR_APROVACAO', 'PIM_APROVAR', 'APROVAR_PRODUTO_PIM'],
+  pimAprovacoes: ['PIM_VISUALIZAR_APROVACAO', 'PIM_APROVAR', 'PIM_REJEITAR', 'APROVAR_PRODUTO_PIM'],
   pimIa: ['PIM_VISUALIZAR_INTEGRACOES', 'CONFIGURAR_CANAIS_PIM', 'VISUALIZAR_CADASTRO_PRODUTO_CENTRAL'],
   pimIntegracoes: ['PIM_VISUALIZAR_INTEGRACOES', 'GERENCIAR_INTEGRACOES_PIM'],
   pimAuditoria: ['PIM_VISUALIZAR_AUDITORIA', 'VISUALIZAR_AUDITORIA_PIM'],
   pimConfiguracoes: ['PIM_VISUALIZAR_CONFIGURACOES', 'CONFIGURAR_MODULO_PIM'],
+  pimUsuarios: ['ADMINISTRAR_USUARIOS'],
+  pimPerfis: ['ADMINISTRAR_PERFIS'],
+  pimDireitos: ['ADMINISTRAR_PERFIS'],
   empresas: ['ADMINISTRAR_EMPRESAS'],
   usuarios: ['ADMINISTRAR_USUARIOS'],
   perfis: ['ADMINISTRAR_PERFIS'],
@@ -305,6 +364,8 @@ function usuarioPodeVerMenuPim(usuario: UsuarioLogado, telaMenu: TelaAtual) {
 }
 
 function usuarioPodeVerMenuBi(usuario: UsuarioLogado, telaMenu: TelaAtual) {
+  if (telaMenu === 'biAmazonConfig') return usuario.superadmin || Boolean(usuario.permissoes?.includes('BI_CONFIGURAR_AMAZON'));
+  if (telaMenu === 'biAmazon') return usuario.superadmin || Boolean(usuario.permissoes?.includes('BI_VISUALIZAR_AMAZON'));
   if (usuario.superadmin || usuario.administrador) {
     return true;
   }
@@ -321,6 +382,18 @@ function usuarioPodeVerMenuFrota(usuario: UsuarioLogado, telaMenu: TelaAtual) {
     return true;
   }
   const permissoesNecessarias = permissoesMenuFrotaTela[telaMenu] ?? [];
+  if (!permissoesNecessarias.length) {
+    return true;
+  }
+  const permissoesUsuario = new Set(usuario.permissoes ?? []);
+  return permissoesNecessarias.some((permissao) => permissoesUsuario.has(permissao));
+}
+
+function usuarioPodeVerMenuLogistica(usuario: UsuarioLogado, telaMenu: TelaAtual) {
+  if (usuario.superadmin || usuario.administrador) {
+    return true;
+  }
+  const permissoesNecessarias = permissoesMenuLogistica[telaMenu as TelaLogistica] ?? [];
   if (!permissoesNecessarias.length) {
     return true;
   }
@@ -363,11 +436,23 @@ const rotasPorTela: Record<TelaAtual, string> = {
   pimIntegracoes: '/Cadastro_Produto_Central/Integracoes',
   pimAuditoria: '/Cadastro_Produto_Central/Auditoria',
   pimConfiguracoes: '/Cadastro_Produto_Central/Configuracoes',
+  pimUsuarios: '/Cadastro_Produto_Central/Usuarios',
+  pimPerfis: '/Cadastro_Produto_Central/Perfis_Direitos',
+  pimDireitos: '/Cadastro_Produto_Central/Matriz_Permissoes',
+  biWorkflow: '/Business_Intelligence/Workflow',
   biDashboards: '/Business_Intelligence/Dashboards',
   biFontesDados: '/Business_Intelligence/Fontes_Dados',
   biConsultas: '/Business_Intelligence/Consultas',
   biTemplates: '/Business_Intelligence/Templates',
   biLogs: '/Business_Intelligence/Logs',
+  biDepartamento: '/Business_Intelligence/Cadastros_Auxiliares/Departamento',
+  biMotoristaPessoa: '/Business_Intelligence/Cadastros_Auxiliares/Motorista_Pessoa',
+  biContasReceber: '/Business_Intelligence/Financeiro/Contas_a_Receber',
+  biAmazon: '/Business_Intelligence/Ecommerce/Amazon',
+  biAmazonConfig: '/Business_Intelligence/Configuracoes/Amazon',
+  biUsuarios: '/Business_Intelligence/Usuarios',
+  biPerfis: '/Business_Intelligence/Perfis_Direitos',
+  biDireitos: '/Business_Intelligence/Matriz_Permissoes',
   frotaDashboard: '/Frota/Dashboard',
   frotaDepartamentos: '/Frota/Departamentos',
   frotaMotoristas: '/Frota/Motoristas',
@@ -383,7 +468,38 @@ const rotasPorTela: Record<TelaAtual, string> = {
   frotaKmValidacao: '/Frota/KM_Validacao',
   frotaImportacao: '/Frota/Importacao',
   frotaValidacao: '/Frota/Validacao',
-  frotaConfiguracoes: '/Frota/Configuracoes'
+  frotaConfiguracoes: '/Frota/Configuracoes',
+  logisticaCargas: '/Logistica/Cargas',
+  logisticaProdutos: '/Logistica/Produtos',
+  logisticaSeparacao: '/Logistica/Separacao',
+  logisticaEstoque: '/Logistica/Estoque',
+  logisticaConferencia: '/Logistica/ConferenciaEstoque',
+  logisticaBuscaProduto: '/Logistica/BuscaProduto',
+  logisticaIdentificacao: '/Logistica/Identificacao',
+  logisticaEnderecamentoProduto: '/Logistica/EnderecamentoProduto',
+  logisticaSeminovos:'/Logistica/Seminovos',
+  logisticaEntradaCompras:'/Logistica/EntradaCompras',
+  logisticaPrioridadesSeparacao:'/Logistica/PrioridadesSeparacao',
+  logisticaSaidaConferencia:'/Logistica/SaidaConferencia',
+  logisticaExpedicao:'/Logistica/Expedicao',
+  logisticaWorkflowCompras:'/Logistica/Workflow_Entrada_Compras',
+  logisticaUnidadesCompras:'/Logistica/Unidades_Recebimento_Compras',
+  logisticaAvarias:'/Logistica/Avarias',
+  logisticaExcecoesSerie:'/Logistica/ExcecoesSerie',
+  logisticaBarracoes:'/Logistica/Barracoes',
+  logisticaEnderecos: '/Logistica/Enderecos',
+  logisticaEnderecamento: '/Logistica/Enderecamento',
+  logisticaMovimentos: '/Logistica/Movimentacoes',
+  logisticaContagens: '/Logistica/Contagens',
+  logisticaMapa: '/Logistica/Mapa',
+  logisticaNotas: '/Logistica/Notas',
+  logisticaMdfes: '/Logistica/MDFes',
+  logisticaPercursos: '/Logistica/Percursos',
+  logisticaVeiculosTransportadora:'/Logistica/Veiculos_Transportadora',
+  logisticaVeiculos: '/Logistica/Veiculos',
+  logisticaMotoristas: '/Logistica/Motoristas',
+  logisticaTransportadoras: '/Logistica/Transportadoras',
+  logisticaConfiguracoes: '/Logistica/Configuracoes'
 };
 
 const MODELO_EMAIL_TRANSPORTADORA_PADRAO = `<div style="font-family:Arial,sans-serif;color:#172033">
@@ -432,6 +548,9 @@ function obterModuloPelaRota(): ModuloAtual {
   }
   if (rota.startsWith('/frota')) {
     return 'frota';
+  }
+  if (rota.startsWith('/logistica')) {
+    return 'logistica';
   }
   return 'cotacao_frete';
 }
@@ -820,7 +939,7 @@ function LogoCotacaoFrete({ pequeno = false }: { pequeno?: boolean }) {
 
 const moduloCadastroProduto = {
   id: 'cadastro_produto_central',
-  nome: 'Cadastro de Produto Central',
+  nome: 'Cadastro Centralizado',
   descricao: 'Cadastro mestre de produtos, atributos, imagens, documentos e integracao multicanal.'
 };
 
@@ -840,13 +959,17 @@ function LogoModuloTopo({ moduloAtual }: { moduloAtual: ModuloAtual }) {
   if (moduloAtual === 'frota') {
     return <LogoFrota />;
   }
+  if (moduloAtual === 'logistica') {
+    return <LogoLogistica />;
+  }
   return <LogoCotacaoFrete />;
 }
 
 function nomeModuloTopo(moduloAtual: ModuloAtual) {
-  if (moduloAtual === 'cadastro_produto_central') return 'Cadastro de Produto Central';
+  if (moduloAtual === 'cadastro_produto_central') return 'Cadastro Centralizado';
   if (moduloAtual === 'business_intelligence') return 'Business Intelligence';
   if (moduloAtual === 'frota') return 'Frota';
+  if (moduloAtual === 'logistica') return 'Logistica';
   return 'Cotacao de Frete';
 }
 
@@ -1018,6 +1141,73 @@ function FonteDaTela({ tela, usuario }: { tela: TelaAtual; usuario: UsuarioLogad
   );
 }
 
+const unidadesFederativasBrasil = [
+  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS',
+  'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC',
+  'SP', 'SE', 'TO'
+];
+
+function FiltroMultiSelecao({
+  rotulo,
+  opcoes,
+  selecionados,
+  aoAlterar
+}: {
+  rotulo: string;
+  opcoes: string[];
+  selecionados: string[];
+  aoAlterar: (valores: string[]) => void;
+}) {
+  const detalhesRef = useRef<HTMLDetailsElement>(null);
+  const resumo = selecionados.length === 0
+    ? rotulo
+    : selecionados.length <= 2
+      ? `${rotulo}: ${selecionados.join(', ')}`
+      : `${rotulo}: ${selecionados.length} selecionados`;
+
+  useEffect(() => {
+    const fecharAoClicarFora = (evento: MouseEvent) => {
+      if (detalhesRef.current?.open && !detalhesRef.current.contains(evento.target as Node)) {
+        detalhesRef.current.removeAttribute('open');
+      }
+    };
+    document.addEventListener('mousedown', fecharAoClicarFora);
+    return () => document.removeEventListener('mousedown', fecharAoClicarFora);
+  }, []);
+
+  return (
+    <details className="filtroMultiSelecao" ref={detalhesRef}>
+      <summary title={selecionados.join(', ')}>{resumo}</summary>
+      <div className="filtroMultiSelecaoMenu">
+        <header>
+          <strong>{rotulo}</strong>
+          {selecionados.length > 0 && <button type="button" onClick={() => aoAlterar([])}>Limpar</button>}
+        </header>
+        <div>
+          {opcoes.length === 0 && <small>Nenhuma opção disponível.</small>}
+          {opcoes.map((opcao) => (
+            <label key={opcao}>
+              <input
+                type="checkbox"
+                checked={selecionados.includes(opcao)}
+                onChange={(evento) => aoAlterar(
+                  evento.target.checked
+                    ? [...selecionados, opcao]
+                    : selecionados.filter((valor) => valor !== opcao)
+                )}
+              />
+              <span>{opcao}</span>
+            </label>
+          ))}
+        </div>
+        <footer>
+          <button type="button" onClick={() => detalhesRef.current?.removeAttribute('open')}>Concluir</button>
+        </footer>
+      </div>
+    </details>
+  );
+}
+
 function Dashboard() {
   const [indicadores, setIndicadores] = useState<Record<string, any>>({ itens: [] });
   const [carregando, setCarregando] = useState(false);
@@ -1027,7 +1217,9 @@ function Dashboard() {
   const [vendedorFiltro, setVendedorFiltro] = useState('');
   const [clienteFiltro, setClienteFiltro] = useState('');
   const [cidadeFiltro, setCidadeFiltro] = useState('');
-  const [ufFiltro, setUfFiltro] = useState('');
+  const [ufsFiltro, setUfsFiltro] = useState<string[]>([]);
+  const [departamentosFiltro, setDepartamentosFiltro] = useState<string[]>([]);
+  const [opcoesDepartamentos, setOpcoesDepartamentos] = useState<string[]>([]);
   const [transportadoraFiltro, setTransportadoraFiltro] = useState('');
   const [statusFiltro, setStatusFiltro] = useState('');
   const [valorPedidoMin, setValorPedidoMin] = useState('');
@@ -1038,6 +1230,7 @@ function Dashboard() {
   const [somenteTrocaTransportadora, setSomenteTrocaTransportadora] = useState(false);
   const [somenteDivergenciaValor, setSomenteDivergenciaValor] = useState(false);
   const [somenteDivergenciaPrazo, setSomenteDivergenciaPrazo] = useState(false);
+  const [somenteComFreteCte, setSomenteComFreteCte] = useState(false);
   const [limiteAlertaPercentual, setLimiteAlertaPercentual] = useState('5');
   const [paginaAnalisePedido, setPaginaAnalisePedido] = useState(1);
   const [abaDashboard, setAbaDashboard] = useState<'GERAL' | 'GANHO_LOGISTICO'>('GERAL');
@@ -1047,6 +1240,7 @@ function Dashboard() {
   const [transportadoraGanhoSelecionada, setTransportadoraGanhoSelecionada] = useState('');
   const [motivosPrejuizoLogistico, setMotivosPrejuizoLogistico] = useState<RegistroGenerico[]>([]);
   const [detalheDashboard, setDetalheDashboard] = useState<DetalheCotacaoNormalizado | null>(null);
+  const [detalheAgrupamento, setDetalheAgrupamento] = useState<{ titulo: string; subtitulo: string; pedidos: RegistroGenerico[] } | null>(null);
   const [motivosGanhoLogistico, setMotivosGanhoLogistico] = useState<Record<string, string>>(() => {
     try {
       return JSON.parse(localStorage.getItem('controlSHubMotivosGanhoLogistico') ?? '{}');
@@ -1056,6 +1250,7 @@ function Dashboard() {
   });
 
   async function carregarDashboard() {
+    document.querySelectorAll<HTMLDetailsElement>('.filtroMultiSelecao[open]').forEach((elemento) => elemento.removeAttribute('open'));
     setCarregando(true);
     try {
       setIndicadores(await buscarIndicadoresCotacao({
@@ -1064,7 +1259,8 @@ function Dashboard() {
         vendedor: vendedorFiltro || undefined,
         cliente: clienteFiltro || undefined,
         cidade: cidadeFiltro || undefined,
-        uf: ufFiltro || undefined,
+        ufs: ufsFiltro.length ? ufsFiltro.join(',') : undefined,
+        departamentos: departamentosFiltro.length ? departamentosFiltro.join(',') : undefined,
         transportadora: transportadoraFiltro || undefined,
         status: statusFiltro || undefined,
         valor_pedido_min: valorPedidoMin || undefined,
@@ -1074,7 +1270,8 @@ function Dashboard() {
         frete_gratis: freteGratisFiltro || undefined,
         com_troca_transportadora: somenteTrocaTransportadora || undefined,
         com_divergencia_valor: somenteDivergenciaValor || undefined,
-        com_divergencia_prazo: somenteDivergenciaPrazo || undefined
+        com_divergencia_prazo: somenteDivergenciaPrazo || undefined,
+        somente_com_frete_cte: somenteComFreteCte || undefined
       }));
     } catch {
       setIndicadores({ itens: [] });
@@ -1085,6 +1282,9 @@ function Dashboard() {
 
   useEffect(() => {
     listarMotivosPrejuizoLogistico().then(setMotivosPrejuizoLogistico).catch(() => setMotivosPrejuizoLogistico([]));
+    buscarFiltrosDashboardCotacao()
+      .then((opcoes) => setOpcoesDepartamentos(Array.isArray(opcoes.departamentos) ? opcoes.departamentos : []))
+      .catch(() => setOpcoesDepartamentos([]));
   }, []);
 
   const pedidos = useMemo(() => Array.isArray(indicadores.itens) ? indicadores.itens : [], [indicadores]);
@@ -1201,6 +1401,27 @@ function Dashboard() {
       distribuicaoPrazosMapa.set(faixa, (distribuicaoPrazosMapa.get(faixa) ?? 0) + 1);
     });
 
+    const criarMediaPercentualPor = (campo: 'departamento' | 'uf', naoInformado: string) => {
+      const agrupado = new Map<string, { nome: string; totalPercentual: number; totalPedidos: number; pedidos: RegistroGenerico[] }>();
+      pedidos.forEach((item: RegistroGenerico) => {
+        const nome = String(item[campo] ?? '').trim() || naoInformado;
+        const atual = agrupado.get(nome) ?? { nome, totalPercentual: 0, totalPedidos: 0, pedidos: [] };
+        atual.totalPercentual += Number(item.percentual_frete_final ?? 0);
+        atual.totalPedidos += 1;
+        atual.pedidos.push(item);
+        agrupado.set(nome, atual);
+      });
+      return [...agrupado.values()]
+        .map((item) => ({
+          ...item,
+          percentualMedio: item.totalPedidos > 0 ? item.totalPercentual / item.totalPedidos : 0
+        }))
+        .sort((a, b) => b.percentualMedio - a.percentualMedio || b.totalPedidos - a.totalPedidos || a.nome.localeCompare(b.nome));
+    };
+
+    const mediaPercentualPorDepartamento = criarMediaPercentualPor('departamento', 'Não informado');
+    const mediaPercentualPorUf = criarMediaPercentualPor('uf', 'Sem UF');
+
     return {
       totalPedidos,
       valorTotalPedidos,
@@ -1212,6 +1433,8 @@ function Dashboard() {
       trocasTransportadora,
       divergencias,
       rankingTransportadoras,
+      mediaPercentualPorDepartamento,
+      mediaPercentualPorUf,
       evolucaoMensalLista: [...evolucaoMensalMapa.entries()].map(([mes, valor]) => ({ mes, valor })),
       distribuicaoPrazosLista: [...distribuicaoPrazosMapa.entries()].map(([faixa, total]) => ({ faixa, total }))
     };
@@ -1279,6 +1502,41 @@ function Dashboard() {
     link.download = `dashboard_fretes_${obterDataIso(new Date())}.csv`;
     link.click();
     URL.revokeObjectURL(url);
+  }
+
+  function exportarPedidosAgrupamento() {
+    if (!detalheAgrupamento?.pedidos.length) {
+      return;
+    }
+    const dados = detalheAgrupamento.pedidos.map((item) => ({
+      Pedido: String(item.numero_pedido ?? ''),
+      Cliente: String(item.cliente ?? ''),
+      Departamento: String(item.departamento ?? 'Não informado'),
+      Cidade: String(item.cidade ?? ''),
+      UF: String(item.uf ?? ''),
+      'Valor do Pedido': Number(item.valor_pedido ?? 0),
+      'Frete CT-e': Number(item.valor_cte ?? 0),
+      '% Frete': Number(item.percentual_frete_final ?? 0) / 100
+    }));
+    const planilha = XLSX.utils.json_to_sheet(dados);
+    planilha['!cols'] = [
+      { wch: 14 }, { wch: 34 }, { wch: 28 }, { wch: 24 },
+      { wch: 8 }, { wch: 18 }, { wch: 16 }, { wch: 12 }
+    ];
+    for (let linha = 2; linha <= dados.length + 1; linha += 1) {
+      if (planilha[`F${linha}`]) planilha[`F${linha}`].z = 'R$ #,##0.00';
+      if (planilha[`G${linha}`]) planilha[`G${linha}`].z = 'R$ #,##0.00';
+      if (planilha[`H${linha}`]) planilha[`H${linha}`].z = '0.00%';
+    }
+    const pasta = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(pasta, planilha, 'Pedidos');
+    const nome = detalheAgrupamento.titulo
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .toLowerCase();
+    XLSX.writeFile(pasta, `pedidos_${nome}_${obterDataIso(new Date())}.xlsx`);
   }
 
   const ganhoLogistico = useMemo(() => {
@@ -1481,7 +1739,8 @@ function Dashboard() {
         <input placeholder="Vendedor" value={vendedorFiltro} onChange={(evento) => setVendedorFiltro(evento.target.value)} />
         <input placeholder="Cliente" value={clienteFiltro} onChange={(evento) => setClienteFiltro(evento.target.value)} />
         <input placeholder="Cidade" value={cidadeFiltro} onChange={(evento) => setCidadeFiltro(evento.target.value)} />
-        <input placeholder="UF" value={ufFiltro} onChange={(evento) => setUfFiltro(evento.target.value.toUpperCase())} maxLength={2} />
+        <FiltroMultiSelecao rotulo="UF" opcoes={unidadesFederativasBrasil} selecionados={ufsFiltro} aoAlterar={setUfsFiltro} />
+        <FiltroMultiSelecao rotulo="Departamento" opcoes={opcoesDepartamentos} selecionados={departamentosFiltro} aoAlterar={setDepartamentosFiltro} />
         <input placeholder="Transportadora" value={transportadoraFiltro} onChange={(evento) => setTransportadoraFiltro(evento.target.value)} />
         <select value={statusFiltro} onChange={(evento) => setStatusFiltro(evento.target.value)}>
           <option value="">Todos os status</option>
@@ -1496,6 +1755,7 @@ function Dashboard() {
           <option value="SIM">Frete grátis</option>
           <option value="NAO">Com frete</option>
         </select>
+        <label className="toggleLinha toggleFreteCte"><input type="checkbox" checked={somenteComFreteCte} onChange={(evento) => setSomenteComFreteCte(evento.target.checked)} />Somente com frete CT-e</label>
         <label className="toggleLinha"><input type="checkbox" checked={somenteTrocaTransportadora} onChange={(evento) => setSomenteTrocaTransportadora(evento.target.checked)} />Troca de transportadora</label>
         <label className="toggleLinha"><input type="checkbox" checked={somenteDivergenciaValor} onChange={(evento) => setSomenteDivergenciaValor(evento.target.checked)} />Divergência de valor</label>
         <label className="toggleLinha"><input type="checkbox" checked={somenteDivergenciaPrazo} onChange={(evento) => setSomenteDivergenciaPrazo(evento.target.checked)} />Divergência de prazo</label>
@@ -1515,6 +1775,72 @@ function Dashboard() {
         <article><span>Escolhida x CT-e</span><strong>{formatarMoeda(dashboard.economiaEscolhida)}</strong></article>
         <article><span>Prazo médio final</span><strong>{dashboard.prazoMedioFinal.toFixed(1)} dias</strong></article>
         <article><span>Trocas até o CT-e</span><strong>{formatarNumero(dashboard.trocasTransportadora)}</strong></article>
+      </div>
+      <div className="dashboardPercentuaisGrid">
+        <div className="rankingPainel dashboardPainel dashboardPercentualPainel">
+          <div className="dashboardAgrupamentoCabecalho">
+            <div>
+              <span>Eficiência por área comercial</span>
+              <h3>Média do % de frete por Departamento</h3>
+            </div>
+            <strong>{formatarNumero(dashboard.mediaPercentualPorDepartamento.length)} áreas</strong>
+          </div>
+          <div className="dashboardRankingPercentual">
+            {dashboard.mediaPercentualPorDepartamento.length === 0 && <p>Nenhum dado no período selecionado.</p>}
+            {dashboard.mediaPercentualPorDepartamento.map((item: RegistroGenerico, indice: number) => (
+              <button
+                type="button"
+                className="dashboardRankingLinha"
+                key={String(item.nome)}
+                onClick={() => setDetalheAgrupamento({
+                  titulo: `Departamento: ${String(item.nome)}`,
+                  subtitulo: `${formatarNumero(item.totalPedidos)} pedidos · média ${formatarPercentual(item.percentualMedio)}`,
+                  pedidos: item.pedidos
+                })}
+              >
+                <b>{String(indice + 1).padStart(2, '0')}</b>
+                <div>
+                  <strong title={String(item.nome)}>{String(item.nome)}</strong>
+                  <small>{formatarNumero(item.totalPedidos)} pedidos</small>
+                </div>
+                <span><i style={{ width: `${Math.max(3, (Number(item.percentualMedio ?? 0) / Math.max(0.01, ...dashboard.mediaPercentualPorDepartamento.map((linha: RegistroGenerico) => Number(linha.percentualMedio ?? 0)))) * 100)}%` }} /></span>
+                <em>{formatarPercentual(item.percentualMedio)}</em>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="rankingPainel dashboardPainel dashboardPercentualPainel dashboardPercentualUf">
+          <div className="dashboardAgrupamentoCabecalho">
+            <div>
+              <span>Distribuição geográfica</span>
+              <h3>Média do % de frete por UF</h3>
+            </div>
+            <strong>{formatarNumero(dashboard.mediaPercentualPorUf.length)} UFs</strong>
+          </div>
+          <div className="dashboardRankingPercentual">
+            {dashboard.mediaPercentualPorUf.length === 0 && <p>Nenhum dado no período selecionado.</p>}
+            {dashboard.mediaPercentualPorUf.map((item: RegistroGenerico, indice: number) => (
+              <button
+                type="button"
+                className="dashboardRankingLinha"
+                key={String(item.nome)}
+                onClick={() => setDetalheAgrupamento({
+                  titulo: `UF: ${String(item.nome)}`,
+                  subtitulo: `${formatarNumero(item.totalPedidos)} pedidos · média ${formatarPercentual(item.percentualMedio)}`,
+                  pedidos: item.pedidos
+                })}
+              >
+                <b>{String(indice + 1).padStart(2, '0')}</b>
+                <div>
+                  <strong>{String(item.nome)}</strong>
+                  <small>{formatarNumero(item.totalPedidos)} pedidos</small>
+                </div>
+                <span><i style={{ width: `${Math.max(3, (Number(item.percentualMedio ?? 0) / Math.max(0.01, ...dashboard.mediaPercentualPorUf.map((linha: RegistroGenerico) => Number(linha.percentualMedio ?? 0)))) * 100)}%` }} /></span>
+                <em>{formatarPercentual(item.percentualMedio)}</em>
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
       <div className="dashboardExecutivoGrid">
         <div className="painelOperacional dashboardPainel">
@@ -1907,6 +2233,65 @@ function Dashboard() {
           </div>
         </section>
       )}
+      <PainelContextual
+        aberto={Boolean(detalheAgrupamento)}
+        titulo={detalheAgrupamento?.titulo ?? 'Pedidos do agrupamento'}
+        subtitulo={detalheAgrupamento?.subtitulo}
+        largura="amplo"
+        aoFechar={() => setDetalheAgrupamento(null)}
+      >
+        <section className="dashboardConferenciaPedidos">
+          <div className="dashboardConferenciaAcoes">
+            <div>
+              <strong>Pedidos que compõem a média</strong>
+              <small>Valores exportados conforme os filtros aplicados no Dashboard.</small>
+            </div>
+            <button className="ghost" type="button" onClick={exportarPedidosAgrupamento}>Exportar Excel</button>
+          </div>
+          <div className="tabelaWrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Pedido</th>
+                  <th>Cliente</th>
+                  <th>Departamento</th>
+                  <th>Destino</th>
+                  <th>Valor do pedido</th>
+                  <th>Frete CT-e</th>
+                  <th>% Frete</th>
+                  <th>Ação</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(detalheAgrupamento?.pedidos ?? []).map((item: RegistroGenerico) => (
+                  <tr key={String(item.cotacao_id)}>
+                    <td>{String(item.numero_pedido ?? '-')}</td>
+                    <td>{String(item.cliente ?? '-')}</td>
+                    <td>{String(item.departamento ?? 'Não informado')}</td>
+                    <td>{String(item.cidade ?? '-')}/{String(item.uf ?? '-')}</td>
+                    <td>{formatarMoeda(item.valor_pedido)}</td>
+                    <td>{formatarMoeda(item.valor_cte)}</td>
+                    <td><strong>{formatarPercentual(item.percentual_frete_final)}</strong></td>
+                    <td>
+                      <button
+                        className="botaoMini"
+                        type="button"
+                        onClick={() => {
+                          const cotacaoId = String(item.cotacao_id);
+                          setDetalheAgrupamento(null);
+                          abrirDetalheDashboard(cotacaoId).catch(() => undefined);
+                        }}
+                      >
+                        Detalhe
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </PainelContextual>
       <PainelContextual
         aberto={Boolean(detalheDashboard)}
         titulo={detalheDashboard ? `${String(detalheDashboard.cotacao.tipo_documento ?? 'PEDIDO')} ${String(detalheDashboard.cotacao.numero_documento ?? '')}` : 'Detalhe da cotação'}
@@ -2386,7 +2771,10 @@ function KanbanCotacoes({
               <span>{formatarMoeda(card.valor_mercadoria ?? 0)}</span>
               <small>Pedido: {formatarMoeda(card.valor_frete_pedido ?? card.valor_frete_venda ?? 0)} · Prazo pedido: {String(card.prazo_pedido_dias ?? card.prazo_informado_venda_dias ?? 0)} dias</small>
               <b>{String(card.transportadora_vencedora_nome ?? 'Sem vencedora')}</b>
-              <small>Menor frete {formatarMoeda(card.menor_frete ?? 0)}</small>
+              <small>
+                Menor frete {formatarMoeda(card.menor_frete ?? 0)}
+                {formatarPercentualFreteSobreNota(card.menor_frete, card.valor_mercadoria)}
+              </small>
               {Number(card.total_transportadoras ?? 0) > 0 && (
                 <div
                   className="statusRespostasKanban"
@@ -2425,6 +2813,8 @@ function KanbanCotacoes({
   );
 }
 
+function FormularioOperacional({modal,titulo,fechar,children}:{modal:boolean;titulo:string;fechar:()=>void;children:ReactNode}){return modal?<ModalWms titulo={titulo} fechar={fechar}>{children}</ModalWms>:<>{children}</>;}
+
 function TabelaOperacional({
   titulo,
   subtitulo,
@@ -2433,16 +2823,32 @@ function TabelaOperacional({
   camposFormulario,
   salvar,
   excluir,
-  aoSelecionar
+  aoSelecionar,
+  acoesLinha,
+  locaisBalanco=false,
+  formularioModal=false,
+  filtrosUsuarios=false,
+  colunasConfiguraveis=false,
+  chavePreferenciaColunas,
+  colunasExportacao,
+  carregarExportacao
 }: {
   titulo: string;
   subtitulo: string;
   carregar: () => Promise<RegistroGenerico[]>;
   colunas: string[];
-  camposFormulario?: { nome: string; rotulo: string; tipo?: 'text' | 'number' | 'checkbox' | 'select'; opcoes?: RegistroGenerico[]; valorOpcao?: string; textoOpcao?: string }[];
+  camposFormulario?: { nome: string; rotulo: string; tipo?: 'text' | 'number' | 'checkbox' | 'select'; opcoes?: RegistroGenerico[]; valorOpcao?: string; textoOpcao?: string; dica?: string; habilitadoQuando?: (formulario: RegistroGenerico) => boolean; passo?: string }[];
   salvar?: (dados: RegistroGenerico) => Promise<RegistroGenerico>;
   excluir?: (id: number) => Promise<RegistroGenerico>;
   aoSelecionar?: (linha: RegistroGenerico) => void;
+  acoesLinha?: (linha: RegistroGenerico, recarregar: () => Promise<void>) => ReactNode;
+  locaisBalanco?: boolean;
+  formularioModal?: boolean;
+  filtrosUsuarios?: boolean;
+  colunasConfiguraveis?: boolean;
+  chavePreferenciaColunas?: string;
+  colunasExportacao?: string[];
+  carregarExportacao?: () => Promise<RegistroGenerico[]>;
 }) {
   const [linhas, setLinhas] = useState<RegistroGenerico[]>([]);
   const [erro, setErro] = useState('');
@@ -2450,7 +2856,41 @@ function TabelaOperacional({
   const [formularioAberto, setFormularioAberto] = useState(false);
   const [formulario, setFormulario] = useState<RegistroGenerico>({});
   const [registroEditando, setRegistroEditando] = useState<RegistroGenerico | null>(null);
+  const [usuarioLocaisBalanco,setUsuarioLocaisBalanco]=useState<RegistroGenerico|null>(null);
+  const [seletorColunasAberto, setSeletorColunasAberto] = useState(false);
+  const chaveColunas = chavePreferenciaColunas ? `controlSHubColunas:${chavePreferenciaColunas}` : '';
+  const [preferenciasColunas, setPreferenciasColunas] = useState<Record<string, { visivel: boolean; largura: number }>>(() => {
+    if (!chaveColunas) return {};
+    try { return JSON.parse(localStorage.getItem(chaveColunas) ?? '{}'); } catch { return {}; }
+  });
 
+  const [buscaUsuario,setBuscaUsuario]=useState(''),[grupoUsuario,setGrupoUsuario]=useState(''),[paginaUsuario,setPaginaUsuario]=useState(0);
+  const gruposUsuario=[...new Map(linhas.map(l=>[String(l.perfil_id??'SEM'),String(l.perfil_nome||'Sem grupo')])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
+  const filtradasUsuario=filtrosUsuarios?filtrarUsuariosExato(linhas.filter(l=>!grupoUsuario||String(l.perfil_id??'SEM')===grupoUsuario),buscaUsuario,['nome','email']):linhas;
+  const linhasVisiveis=filtrosUsuarios?filtradasUsuario.slice(paginaUsuario*25,(paginaUsuario+1)*25):linhas;
+  const colunasVisiveis = colunas.filter((coluna) => preferenciasColunas[coluna]?.visivel !== false);
+
+  function atualizarPreferenciaColuna(coluna: string, dados: Partial<{ visivel: boolean; largura: number }>) {
+    setPreferenciasColunas((atuais) => {
+      const novas = { ...atuais, [coluna]: { visivel: atuais[coluna]?.visivel !== false, largura: atuais[coluna]?.largura ?? 150, ...dados } };
+      if (chaveColunas) localStorage.setItem(chaveColunas, JSON.stringify(novas));
+      return novas;
+    });
+  }
+
+  function iniciarRedimensionamentoColuna(evento: any, coluna: string) {
+    evento.preventDefault();
+    evento.stopPropagation();
+    const inicioX = evento.clientX;
+    const larguraInicial = preferenciasColunas[coluna]?.largura ?? evento.currentTarget.parentElement?.offsetWidth ?? 150;
+    const mover = (movimento: MouseEvent) => atualizarPreferenciaColuna(coluna, { largura: Math.max(70, Math.min(600, larguraInicial + movimento.clientX - inicioX)) });
+    const finalizar = () => {
+      document.removeEventListener('mousemove', mover);
+      document.removeEventListener('mouseup', finalizar);
+    };
+    document.addEventListener('mousemove', mover);
+    document.addEventListener('mouseup', finalizar);
+  }
   function recarregar() {
     return carregar()
       .then(setLinhas)
@@ -2506,34 +2946,50 @@ function TabelaOperacional({
   }
 
   return (
-    <section className="painelTabela">
+    <section className={`painelTabela ${filtrosUsuarios?'usuariosCadastro':''}`}>
       <header>
         <div>
           <span>Cadastro e controle</span>
           <h2>{titulo}</h2>
           <p>{subtitulo}</p>
         </div>
+        <div className="acoesTabelaConfiguravel">
+          {colunasConfiguraveis && <div className="seletorColunasTabela">
+            <button className="ghost" type="button" onClick={() => setSeletorColunasAberto((aberto) => !aberto)}><Columns3 size={16} /> Colunas</button>
+            {seletorColunasAberto && <div className="menuColunasTabela">
+              <header><strong>Colunas da grade</strong><button type="button" onClick={() => { setPreferenciasColunas({}); if (chaveColunas) localStorage.removeItem(chaveColunas); }}>Restaurar</button></header>
+              {colunas.map((coluna) => <label key={coluna}><input type="checkbox" checked={preferenciasColunas[coluna]?.visivel !== false} onChange={(evento) => atualizarPreferenciaColuna(coluna, { visivel: evento.target.checked })} />{rotuloCampo(coluna)}</label>)}
+            </div>}
+          </div>}
+          <ExportarExcel nome={titulo} linhas={filtradasUsuario} carregar={carregarExportacao} colunas={(colunasExportacao ?? colunas).map(chave=>({chave,titulo:rotuloCampo(chave)}))}/>
+        </div>
         {camposFormulario && salvar && (
           <button className="primary" onClick={() => setFormularioAberto(!formularioAberto)}>
-            {registroEditando ? 'Editando registro' : 'Novo registro'}
+            {registroEditando ? 'Editando registro' : filtrosUsuarios?'Novo usuário':'Novo registro'}
           </button>
         )}
       </header>
+      {filtrosUsuarios&&<div className="usuariosFiltros"><label>Usuário<input type="search" placeholder="Nome ou e-mail" value={buscaUsuario} onChange={e=>{setBuscaUsuario(e.target.value);setPaginaUsuario(0);}}/></label><label>Grupo / perfil<select value={grupoUsuario} onChange={e=>{setGrupoUsuario(e.target.value);setPaginaUsuario(0);}}><option value="">Todos os grupos</option>{gruposUsuario.map(([id,nome])=><option key={id} value={id}>{nome}</option>)}</select></label><button className="ghost" onClick={()=>{setBuscaUsuario('');setGrupoUsuario('');setPaginaUsuario(0);}}>Limpar filtros</button><span>{filtradasUsuario.length} de {linhas.length} usuários</span></div>}
       {erro && <div className="alerta">{erro}</div>}
       {mensagem && <div className="sucesso">{mensagem}</div>}
       {formularioAberto && camposFormulario && (
-        <form className="formCadastro" onSubmit={enviarFormulario}>
-          {camposFormulario.map((campo) => (
-            <label key={campo.nome}>
+        <FormularioOperacional modal={formularioModal} titulo={`${registroEditando?'Editar':'Novo'} · ${titulo}`} fechar={()=>{setFormularioAberto(false);setRegistroEditando(null);setFormulario({});setErro('');}}><form className="formCadastro" onSubmit={enviarFormulario}>
+          {formularioModal&&erro&&<div className="alerta" role="alert">{erro}</div>}
+          {camposFormulario.map((campo) => {
+            const habilitado = campo.habilitadoQuando ? campo.habilitadoQuando(formulario) : true;
+            return (
+            <label key={campo.nome} className={!habilitado ? 'campoDesabilitado' : undefined}>
               {campo.rotulo}
+              {campo.dica && <small className="dicaCampo">{campo.dica}</small>}
               {campo.tipo === 'checkbox' ? (
                 <input
                   type="checkbox"
                   checked={Boolean(formulario[campo.nome])}
+                  disabled={!habilitado}
                   onChange={(evento) => setFormulario({ ...formulario, [campo.nome]: evento.target.checked })}
                 />
               ) : campo.tipo === 'select' ? (
-                <select value={String(formulario[campo.nome] ?? '')} onChange={(evento) => setFormulario({ ...formulario, [campo.nome]: Number(evento.target.value) })}>
+                <select value={String(formulario[campo.nome] ?? '')} onChange={(evento) => setFormulario({ ...formulario, [campo.nome]: evento.target.value===''?null:Number(evento.target.value) })}>
                   <option value="">Selecione</option>
                   {(campo.opcoes ?? []).map((opcao) => (
                     <option key={String(opcao[campo.valorOpcao ?? 'id'])} value={String(opcao[campo.valorOpcao ?? 'id'])}>
@@ -2544,53 +3000,99 @@ function TabelaOperacional({
               ) : (
                 <input
                   type={campo.tipo ?? 'text'}
+                  step={campo.passo}
+                  disabled={!habilitado}
                   value={String(formulario[campo.nome] ?? '')}
-                  onChange={(evento) => setFormulario({ ...formulario, [campo.nome]: campo.tipo === 'number' ? Number(evento.target.value) : evento.target.value })}
+                  onChange={(evento) => setFormulario({ ...formulario, [campo.nome]: campo.tipo === 'number' ? (evento.target.value===''?null:Number(evento.target.value)) : evento.target.value })}
                 />
               )}
             </label>
-          ))}
+            );
+          })}
           <button className="primary">Salvar</button>
           {registroEditando && (
             <button className="ghost" type="button" onClick={() => { setRegistroEditando(null); setFormulario({}); setFormularioAberto(false); }}>
               Cancelar
             </button>
           )}
-        </form>
+        </form></FormularioOperacional>
       )}
       <div className="tabelaWrap">
         <table>
           <thead>
             <tr>
-              {colunas.map((coluna) => <th key={coluna}>{rotuloCampo(coluna)}</th>)}
-              {(salvar || excluir) && <th>Ações</th>}
+              {colunasVisiveis.map((coluna) => <th className={colunasConfiguraveis ? 'colunaConfiguravel' : undefined} style={colunasConfiguraveis ? { minWidth: preferenciasColunas[coluna]?.largura ?? 150, width: preferenciasColunas[coluna]?.largura ?? 150 } : undefined} key={coluna}><span>{filtrosUsuarios&&coluna==='perfil_nome'?'Grupo / perfil':filtrosUsuarios&&coluna==='codigo_usuario_decis'?'Usuário Decis':rotuloCampo(coluna)}</span>{colunasConfiguraveis && <><button type="button" className="ocultarColunaTabela" title="Ocultar coluna" onClick={(evento) => { evento.stopPropagation(); atualizarPreferenciaColuna(coluna, { visivel: false }); }}>×</button><span className="redimensionarColunaTabela" title="Arraste para ajustar a largura" onMouseDown={(evento) => iniciarRedimensionamentoColuna(evento, coluna)} /></>}</th>)}
+              {(salvar || excluir || acoesLinha) && <th>Ações</th>}
             </tr>
           </thead>
           <tbody>
-            {linhas.map((linha, indice) => (
+            {linhasVisiveis.map((linha, indice) => (
               <tr key={String(linha.id ?? indice)} onClick={() => aoSelecionar?.(linha)}>
-                {colunas.map((coluna) => (
-                  <td key={coluna}>{renderizarValorCampo(coluna, linha[coluna], { semMoeda: true })}</td>
+                {colunasVisiveis.map((coluna) => (
+                  <td style={colunasConfiguraveis ? { minWidth: preferenciasColunas[coluna]?.largura ?? 150, width: preferenciasColunas[coluna]?.largura ?? 150 } : undefined} key={coluna} data-label={coluna==='perfil_nome'?'Grupo / perfil':rotuloCampo(coluna)}>{filtrosUsuarios&&coluna==='ativo'?<span className={`usuarioSituacao ${linha.ativo?'ativo':'inativo'}`}>{linha.ativo?'Ativo':'Inativo'}</span>:filtrosUsuarios&&coluna==='codigo_usuario_decis'?(Number(linha[coluna])>0?String(linha[coluna]):<span className="usuarioSemDecis">Não vinculado</span>):renderizarValorCampo(coluna, linha[coluna], { semMoeda: true })}</td>
                 ))}
-                {(salvar || excluir) && (
-                  <td className="acoesTabela">
+                {(salvar || excluir || acoesLinha) && (
+                  <td className="acoesTabela" data-label="Ações">
                     {salvar && <button className="ghost" onClick={(evento) => { evento.stopPropagation(); editarRegistro(linha); }}>Alterar</button>}
+                    {acoesLinha?.(linha, recarregar)}
+                    {locaisBalanco&&<button className="ghost" onClick={evento=>{evento.stopPropagation();setUsuarioLocaisBalanco(linha);}}>Filiais e barracões</button>}
                     {excluir && <button className="ghost danger" onClick={(evento) => { evento.stopPropagation(); excluirRegistro(linha); }}>Excluir</button>}
                   </td>
                 )}
               </tr>
             ))}
-            {linhas.length === 0 && !erro && (
+            {linhasVisiveis.length === 0 && !erro && (
               <tr>
-                <td colSpan={colunas.length + (salvar || excluir ? 1 : 0)}>Nenhum registro encontrado.</td>
+                <td colSpan={colunasVisiveis.length + (salvar || excluir || acoesLinha ? 1 : 0)}>Nenhum registro encontrado.</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+      {filtrosUsuarios&&<footer className="usuariosPaginacao"><span>Página {paginaUsuario+1} de {Math.max(1,Math.ceil(filtradasUsuario.length/25))} · {filtradasUsuario.length} usuários</span><button className="ghost" disabled={!paginaUsuario} onClick={()=>setPaginaUsuario(p=>p-1)}>Anterior</button><button className="ghost" disabled={(paginaUsuario+1)*25>=filtradasUsuario.length} onClick={()=>setPaginaUsuario(p=>p+1)}>Próxima</button></footer>}
+      {usuarioLocaisBalanco&&<LocaisUsuarioBalanco usuarioId={Number(usuarioLocaisBalanco.id)} nome={String(usuarioLocaisBalanco.nome)} fechar={()=>setUsuarioLocaisBalanco(null)}/>}
     </section>
   );
 }
+
+const colunasCotacoesFrete = [
+  'tipo_documento',
+  'numero_documento',
+  'codigo_chave',
+  'emitente',
+  'cnpj_emitente',
+  'endereco_coleta',
+  'cep_coleta',
+  'cidade_coleta',
+  'uf_coleta',
+  'nome_destinatario',
+  'documento_destinatario',
+  'endereco_destinatario',
+  'cep_destino',
+  'cidade_destino',
+  'uf_destino',
+  'destinatario_pessoa_fisica',
+  'valor_mercadoria',
+  'peso_real',
+  'volumes_total',
+  'cubagem_total',
+  'lote_fluxo_logistico',
+  'data_documento',
+  'origem_comercial',
+  'situacao_pedido',
+  'status',
+  'etapa_nome',
+  'prazo_informado_venda_dias',
+  'prazo_final_dias',
+  'valor_frete_venda',
+  'valor_frete_final',
+  'vendedor_nome',
+  'transportadora_pedido_nome',
+  'transportadora_escolhida',
+  'numeros_nfe',
+  'numero_cte',
+  'bloqueado_para_alteracao'
+];
 
 function CotacoesOperacional({
   cotacaoInicialId,
@@ -2643,29 +3145,33 @@ function CotacoesOperacional({
   const [versaoTabelaCotacao, setVersaoTabelaCotacao] = useState(0);
   const pode = (codigo: string) => Boolean(usuario.superadmin || usuario.administrador || usuario.permissoes?.includes(codigo));
 
+  function montarFiltrosCotacoes(pagina = paginaCotacao, limite = limiteCotacao) {
+    return {
+      data_inicial: dataInicial,
+      data_final: dataFinal,
+      etapa_codigo: etapaFiltro,
+      busca: busca || undefined,
+      numero_documento: numeroDocumentoFiltro || undefined,
+      numero_nfe: numeroNfeFiltro || undefined,
+      cliente: clienteFiltro || undefined,
+      cidade: cidadeFiltro || undefined,
+      codigo_chave: codigoChaveFiltro || undefined,
+      vendedor: vendedorFiltro || undefined,
+      transportadora: transportadoraFiltro || undefined,
+      bloqueado: bloqueadoFiltro || undefined,
+      faturado: faturadoFiltro || undefined,
+      multiplas_cotacoes: multiplasCotacoesFiltro ? 'true' : undefined,
+      fluxo_logistico: fluxoLogisticoFiltro || undefined,
+      frete_gratis: freteGratisFiltro || undefined,
+      pagina: String(pagina),
+      limite: String(limite)
+    };
+  }
+
   async function carregar() {
     setCarregando(true);
     try {
-      const retorno = await listarCotacoes({
-        data_inicial: dataInicial,
-        data_final: dataFinal,
-        etapa_codigo: etapaFiltro,
-        busca: busca || undefined,
-        numero_documento: numeroDocumentoFiltro || undefined,
-        numero_nfe: numeroNfeFiltro || undefined,
-        cliente: clienteFiltro || undefined,
-        cidade: cidadeFiltro || undefined,
-        codigo_chave: codigoChaveFiltro || undefined,
-        vendedor: vendedorFiltro || undefined,
-        transportadora: transportadoraFiltro || undefined,
-        bloqueado: bloqueadoFiltro || undefined,
-        faturado: faturadoFiltro || undefined,
-        multiplas_cotacoes: multiplasCotacoesFiltro ? 'true' : undefined,
-        fluxo_logistico: fluxoLogisticoFiltro || undefined,
-        frete_gratis: freteGratisFiltro || undefined,
-        pagina: String(paginaCotacao),
-        limite: String(limiteCotacao)
-      });
+      const retorno = await listarCotacoes(montarFiltrosCotacoes());
       const dados = Array.isArray(retorno) ? retorno : ((retorno as any).itens ?? []);
       setTotalCotacoes(Array.isArray(retorno) ? dados.length : Number((retorno as any).total ?? dados.length));
       setCotacoes(dados);
@@ -2677,6 +3183,21 @@ function CotacoesOperacional({
     } finally {
       setCarregando(false);
     }
+  }
+
+  async function carregarTodasCotacoesExportacao() {
+    const todas: RegistroGenerico[] = [];
+    let pagina = 1;
+    let total = Number.MAX_SAFE_INTEGER;
+    while (todas.length < total) {
+      const retorno = await listarCotacoes(montarFiltrosCotacoes(pagina, 200));
+      const itens = Array.isArray(retorno) ? retorno : ((retorno as any).itens ?? []);
+      total = Array.isArray(retorno) ? itens.length : Number((retorno as any).total ?? itens.length);
+      todas.push(...itens);
+      if (!itens.length || itens.length < 200 || pagina >= 500) break;
+      pagina += 1;
+    }
+    return todas;
   }
 
   async function abrir(linha: RegistroGenerico) {
@@ -3035,7 +3556,11 @@ function CotacoesOperacional({
         titulo="Cotações de Frete"
         subtitulo="Clique em uma cotação para abrir o detalhe operacional, comparar transportadoras e acompanhar o fluxo completo."
         carregar={carregar}
-        colunas={['tipo_documento', 'numero_documento', 'codigo_chave', 'lote_fluxo_logistico', 'status', 'etapa_nome', 'nome_destinatario', 'cidade_destino', 'valor_mercadoria', 'bloqueado_para_alteracao']}
+        colunas={colunasCotacoesFrete}
+        colunasConfiguraveis
+        chavePreferenciaColunas="cotacoes-frete"
+        colunasExportacao={colunasCotacoesFrete}
+        carregarExportacao={carregarTodasCotacoesExportacao}
         aoSelecionar={abrir}
       />
       <div className="paginacaoLinha">
@@ -3452,6 +3977,13 @@ const rotulosCampos: Record<string, string> = {
   transportadora_pedido_nome: 'Transportadora pedido',
   transportadora_escolhida: 'Transportadora escolhida',
   valor_frete_final: 'Frete escolhido',
+  possui_deducao_redespacho: 'Dedução redespacho',
+  valor_deducao_redespacho: 'Valor por m³',
+  valor_frete_transportadora: 'Resposta transportadora',
+  valor_redespacho: 'Redespacho',
+  valor_redespacho_calculado: 'Redespacho',
+  valor_base_transportadora: 'Base transportadora',
+  valor_base_transportadora_calculado: 'Base transportadora',
   prazo_final_dias: 'Prazo escolhido',
   motivo_escolha_transportadora_descricao: 'Motivo da escolha',
   aprovado_em: 'Escolhido em',
@@ -3467,6 +3999,13 @@ const rotulosCampos: Record<string, string> = {
   tipo_documento: 'Tipo documento',
   numero_documento: 'Documento',
   numero_pedido: 'Número pedido',
+  codigo_chave: 'Cotação',
+  emitente: 'Emitente',
+  cnpj_emitente: 'CNPJ emitente',
+  endereco_coleta: 'Endereço coleta',
+  cep_coleta: 'CEP coleta',
+  cidade_coleta: 'Cidade coleta',
+  uf_coleta: 'UF coleta',
   status: 'Status',
   loja_origem: 'Loja faturamento',
   loja_destino: 'Loja coleta',
@@ -3475,6 +4014,8 @@ const rotulosCampos: Record<string, string> = {
   cubagem_total: 'Cubagem total',
   percentual_sobre_nf: 'Percentual sobre o total',
   cep_destino: 'CEP destino',
+  numeros_nfe: 'Notas fiscais',
+  numero_cte: 'CT-e',
   endereco_destinatario: 'Endereço destinatário',
   documento_destinatario: 'Documento destinatário',
   destino_zona_rural: 'Destino zona rural',
@@ -3783,6 +4324,41 @@ function obterMenorValorCotacao(transportadoras: RegistroGenerico[]) {
   return valores.length ? Math.min(...valores) : 0;
 }
 
+function consolidarCotacoesTransportadora(
+  cotacao: RegistroGenerico,
+  transportadoras: RegistroGenerico[]
+) {
+  const grupos = new Map<string, RegistroGenerico[]>();
+
+  transportadoras.forEach((item) => {
+    const transportadoraId = Number(item.transportadora_id ?? 0);
+    const nome = String(item.nome_fantasia ?? item.razao_social ?? item.nome_transportadora ?? '')
+      .trim()
+      .toUpperCase();
+    const chave = transportadoraId > 0 ? `id:${transportadoraId}` : `nome:${nome}`;
+    grupos.set(chave, [...(grupos.get(chave) ?? []), item]);
+  });
+
+  const escolhidaId = Number(cotacao.transportadora_escolhida_id ?? 0);
+  const valorEscolhido = Number(cotacao.valor_frete_final ?? 0);
+  const pontuar = (item: RegistroGenerico) => {
+    const status = String(item.status ?? '').trim().toUpperCase();
+    const origem = String(item.origem_cotacao ?? '').trim().toUpperCase();
+    const itemId = Number(item.transportadora_id ?? 0);
+    const valor = Number(item.valor_frete ?? 0);
+    let pontos = 0;
+    if (item.selecionada || item.escolhida_plataforma || ['SELECIONADA', 'ESCOLHIDA'].includes(status)) pontos += 1000;
+    if (escolhidaId > 0 && itemId === escolhidaId && valorEscolhido > 0 && Math.abs(valor - valorEscolhido) < 0.01) pontos += 500;
+    if (origem === 'EXTERNA') pontos += 50;
+    if (item.respondida_em || item.cotada_em) pontos += 10;
+    return pontos;
+  };
+
+  return Array.from(grupos.values()).map((itens) =>
+    [...itens].sort((a, b) => pontuar(b) - pontuar(a))[0]
+  );
+}
+
 function motivoEscolhaTransportadoraNaoVencedora(transportadora: RegistroGenerico, transportadoras: RegistroGenerico[]) {
   const menorValor = obterMenorValorCotacao(transportadoras);
   const valorAtual = Number(transportadora.valor_frete ?? 0);
@@ -3796,6 +4372,25 @@ function classeComparacaoFrete(valor: unknown, base: unknown) {
     return 'comparacaoNeutra';
   }
   return valorNumero > baseNumero ? 'economiaNegativa' : 'economiaPositiva';
+}
+
+function ComposicaoRedespacho({ item, modo = 'detalhe' }: { item?: RegistroGenerico | null; modo?: 'detalhe' | 'compacto' }) {
+  if (!item?.possui_deducao_redespacho && Number(item?.valor_redespacho ?? item?.valor_redespacho_calculado ?? 0) <= 0) {
+    return null;
+  }
+  const registro = item as RegistroGenerico;
+  const redespacho = Number(registro.valor_redespacho ?? registro.valor_redespacho_calculado ?? 0);
+  const resposta = Number(registro.valor_frete_transportadora ?? 0);
+  const base = Number(registro.valor_base_transportadora ?? registro.valor_base_transportadora_calculado ?? 0);
+  const externa = ehCotacaoTransportadora(registro) && resposta > 0;
+
+  return (
+    <div className={`composicaoRedespacho ${modo}`}>
+      <small>{externa ? 'Resposta da transportadora' : 'Parte da transportadora'} <strong>{formatarMoeda(externa ? resposta : base)}</strong></small>
+      <small>Redespacho <strong>{formatarMoeda(redespacho)}</strong></small>
+      {modo === 'detalhe' && <small className="composicaoTotal">Total analisado <strong>{formatarMoeda(registro.valor_frete ?? 0)}</strong></small>}
+    </div>
+  );
 }
 
 function montarIdCotacaoLocal(cotacao?: RegistroGenerico | null) {
@@ -3880,31 +4475,36 @@ function ComparativoFases({ cotacao, transportadoras }: { cotacao: RegistroGener
       titulo: 'Pedido',
       detalhe: String(cotacao.transportadora_pedido_nome ?? 'Sem transportadora definida'),
       valor: cotacao.valor_frete_pedido,
-      prazo: cotacao.prazo_pedido_dias
+      prazo: cotacao.prazo_pedido_dias,
+      composicao: null
     },
     {
       titulo: 'Cotação automática',
       detalhe: String(automatica?.nome_fantasia ?? '-'),
       valor: automatica?.valor_frete,
-      prazo: automatica?.prazo_dias
+      prazo: automatica?.prazo_dias,
+      composicao: automatica
     },
     {
       titulo: 'Cotação transportadora',
       detalhe: String(resposta?.nome_fantasia ?? '-'),
       valor: resposta?.valor_frete,
-      prazo: resposta?.prazo_dias
+      prazo: resposta?.prazo_dias,
+      composicao: resposta
     },
     {
       titulo: 'Transportadora escolhida',
       detalhe: String(cotacao.transportadora_escolhida ?? '-'),
       valor: cotacao.valor_frete_final,
-      prazo: cotacao.prazo_final_dias
+      prazo: cotacao.prazo_final_dias,
+      composicao: null
     },
     {
       titulo: 'CT-e',
       detalhe: String(cotacao.transportadora_cte_nome ?? cotacao.numeros_cte ?? 'Sem CT-e'),
       valor: cotacao.valor_frete_cte_total,
-      prazo: cotacao.prazo_cte_dias
+      prazo: cotacao.prazo_cte_dias,
+      composicao: null
     }
   ];
 
@@ -3915,33 +4515,36 @@ function ComparativoFases({ cotacao, transportadoras }: { cotacao: RegistroGener
         const diferencaPrazo = prazo && prazoPedido ? prazo - prazoPedido : null;
         const valorFase = Number(fase.valor ?? 0);
         const economiaEscolhidaAut = Number(automatica?.valor_frete ?? 0) - valorFase;
+        const semCte = fase.titulo === 'CT-e' && valorCte <= 0;
         return (
           <article key={fase.titulo}>
             <span>{fase.titulo}</span>
             <strong>{formatarFreteComPercentualNota(fase.valor, totalNotaBase)}</strong>
-            <small>{fase.detalhe}</small>
-            <em className={fase.titulo === 'Pedido' ? undefined : classeComparacaoFrete(fase.valor, valorPedido)}>
+            <ComposicaoRedespacho item={fase.composicao} modo="compacto" />
+            <small className={semCte ? 'semCteDestaque' : undefined}>{fase.detalhe}</small>
+            {!semCte && <em className={fase.titulo === 'Pedido' ? undefined : classeComparacaoFrete(fase.valor, valorPedido)}>
               {percentualContraBase(fase.valor, valorPedido)} vs Pedido
-            </em>
-            {fase.titulo !== 'Pedido' && valorPedido === 0 && valorFase > 0 && (
+            </em>}
+            {!semCte && fase.titulo !== 'Pedido' && valorPedido === 0 && valorFase > 0 && (
               <em className="economiaNegativa">Prejuízo Pedido: {formatarMoeda(valorFase)}</em>
             )}
-            {fase.titulo !== 'Pedido' && valorPedido > 0 && valorFase !== valorPedido && (
+            {!semCte && fase.titulo !== 'Pedido' && valorPedido > 0 && valorFase !== valorPedido && (
               <em className={valorFase > valorPedido ? 'economiaNegativa' : 'economiaPositiva'}>
                 {valorFase > valorPedido ? 'Prejuízo Pedido' : 'Ganho Pedido'}: {formatarMoeda(Math.abs(valorPedido - valorFase))}
               </em>
             )}
-            <b>{fase.prazo ? `${String(fase.prazo)} dias` : '0 dia(s)'}{diferencaPrazo !== null ? ` · ${diferencaPrazo > 0 ? '+' : ''}${diferencaPrazo} dia(s) vs Pedido` : ''}</b>
-            {fase.titulo === 'CT-e' && (
+            {!semCte && <b>{fase.prazo ? `${String(fase.prazo)} dias` : '0 dia(s)'}{diferencaPrazo !== null ? ` · ${diferencaPrazo > 0 ? '+' : ''}${diferencaPrazo} dia(s) vs Pedido` : ''}</b>}
+            {fase.titulo === 'CT-e' && !semCte && (
               <>
                 <em className={economiaPedidoCte >= 0 ? 'economiaPositiva' : 'economiaNegativa'}>Economia Pedido: {formatarMoeda(economiaPedidoCte)}</em>
                 <em>vs Cotação Aut.</em>
                 <em className={economiaAutomaticaCte >= 0 ? 'economiaPositiva' : 'economiaNegativa'}>Economia Cotação Aut: {formatarMoeda(economiaAutomaticaCte)}</em>
               </>
             )}
-            {fase.titulo === 'Transportadora escolhida' && Number(automatica?.valor_frete ?? 0) > 0 && (
-              <em className={economiaEscolhidaAut >= 0 ? 'economiaPositiva' : 'economiaNegativa'}>
-                vs Cotação Aut.: {formatarMoeda(economiaEscolhidaAut)}
+            {!semCte && fase.titulo === 'Transportadora escolhida' && Number(automatica?.valor_frete ?? 0) > 0 && (
+              <em className={`comparacaoCotacaoAutomatica ${economiaEscolhidaAut >= 0 ? 'economiaPositiva' : 'economiaNegativa'}`}>
+                <span>vs Cotação Aut.</span>
+                <strong>{formatarMoeda(economiaEscolhidaAut)}</strong>
               </em>
             )}
           </article>
@@ -4037,6 +4640,7 @@ function AbaTransportadoras({
               <small>{indice + 1}º lugar · {String(transportadora.origem_cotacao ?? '-')}</small>
               <strong>{String(transportadora.nome_fantasia ?? '-')}</strong>
               <span>{formatarFreteComPercentualNota(transportadora.valor_frete, totalNotaBase)}</span>
+              <ComposicaoRedespacho item={transportadora} />
               <small>{percentualContraBase(transportadora.valor_frete, valorPedidoBase)} vs Pedido</small>
               <small>Prazo {String(transportadora.prazo_dias ?? 0)} dias</small>
               <small>Status: {String(transportadora.status ?? transportadora.status_envio ?? '-')}</small>
@@ -4124,7 +4728,11 @@ function AbaTransportadoras({
                   ['Peso Real', formatarNumero(cotacao.peso_real ?? 0)],
                   ['Volumes Total', formatarNumero(cotacao.volumes_total ?? 0)],
                   ['Cubagem Total', formatarNumero(cubagemTotalLinkLocal, 4)],
-                  ['Total do Frete', formatarMoeda(linkLocal.valor_frete ?? 0)],
+                  ...(linkLocal.possui_deducao_redespacho ? [
+                    ['Cotação automática integral', formatarMoeda(linkLocal.valor_frete ?? 0)],
+                    ['(-) Redespacho', formatarMoeda(linkLocal.valor_redespacho ?? linkLocal.valor_redespacho_calculado ?? 0)],
+                    ['Valor base para cotação', formatarMoeda(linkLocal.valor_base_transportadora ?? linkLocal.valor_base_transportadora_calculado ?? 0)]
+                  ] : [['Total do Frete', formatarMoeda(linkLocal.valor_frete ?? 0)]]),
                   ['Prazo informado na venda', `${formatarNumero(cotacao.prazo_informado_venda_dias ?? cotacao.prazo_pedido_dias ?? 0)} dias`],
                   ['Prazo tabela', `${formatarNumero(linkLocal.prazo_dias ?? 0)} dias`],
                   ['Tomador do Frete', cotacao.tomador_frete ?? cotacao.nome_destinatario ?? 'Não informado']
@@ -4359,6 +4967,14 @@ function montarTabelaDocumentosPreview(itens: RegistroGenerico[]) {
       </tbody>
     </table>
   `;
+}
+
+function DetalheCotacaoExpedicao({id,usuario}:{id:string;usuario:UsuarioLogado|null}){
+  const [detalhe,D]=useState<DetalheCotacaoNormalizado|null>(null),[erro,E]=useState('');
+  async function atualizar(){D(normalizarDetalheCotacao(await obterCotacao(id)));}
+  useEffect(()=>{let ativo=true;obterCotacao(id).then(r=>{if(ativo)D(normalizarDetalheCotacao(r));}).catch(e=>{if(ativo)E(e.message);});return()=>{ativo=false;};},[id]);
+  if(erro)return <p role="alert">{erro}</p>;
+  return detalhe?<DetalheCotacaoConteudo detalhe={detalhe} usuario={usuario} aoAtualizar={atualizar}/>:<p role="status">Carregando detalhes da cotação…</p>;
 }
 
 function DetalheCotacaoConteudo({
@@ -4682,7 +5298,7 @@ function DetalheCotacaoConteudo({
           <div className="abaAcaoInline">
             <button className="ghost" onClick={() => setSeletorTransportadoraAberto(true)}>+ Vincular transportadora</button>
           </div>
-          <AbaTransportadoras titulo="Cotação Transportadora" cotacao={detalhe.cotacao} itens={detalhe.itens ?? []} transportadoras={detalhe.transportadoras.filter((item: any) => ehCotacaoTransportadora(item))} pode={pode} copiarLink={copiarLink} acao={acaoTransportadora} editarValorManual={editarValorManualDetalhe} registrarObservacaoTimeline={registrarObservacaoTimelineDetalhe} removerTransportadora={removerTransportadoraDetalhe} bloqueioEscolha={obterBloqueioEscolha} escolhaBloqueada={String(detalhe.cotacao.status ?? '').toUpperCase() === 'CTE_EMITIDO' || String(detalhe.cotacao.etapa_codigo ?? '').toUpperCase() === 'CTE_EMITIDO'} />
+          <AbaTransportadoras titulo="Cotação Transportadora" cotacao={detalhe.cotacao} itens={detalhe.itens ?? []} transportadoras={consolidarCotacoesTransportadora(detalhe.cotacao, detalhe.transportadoras.filter((item: any) => ehCotacaoTransportadora(item)))} pode={pode} copiarLink={copiarLink} acao={acaoTransportadora} editarValorManual={editarValorManualDetalhe} registrarObservacaoTimeline={registrarObservacaoTimelineDetalhe} removerTransportadora={removerTransportadoraDetalhe} bloqueioEscolha={obterBloqueioEscolha} escolhaBloqueada={String(detalhe.cotacao.status ?? '').toUpperCase() === 'CTE_EMITIDO' || String(detalhe.cotacao.etapa_codigo ?? '').toUpperCase() === 'CTE_EMITIDO'} />
         </>
       )}
       {aba === 'APROVADA' && <AbaCampos titulo="Transportadora Escolhida" cotacao={detalhe.cotacao} campos={['transportadora_escolhida', 'valor_frete_final', 'prazo_final_dias', 'motivo_escolha_transportadora_descricao', 'escolhido_em', 'observacao_analista']} />}
@@ -4734,6 +5350,7 @@ function TabelaDocumentosFiscais({ titulo, dados, colunas }: { titulo: string; d
   return (
     <div className="itensCotacaoPainel">
       <span>{titulo}</span>
+      <ExportarExcel nome={titulo} linhas={dados} colunas={colunas.map(chave=>({chave,titulo:rotuloCampo(chave)}))}/>
       {dados.length === 0 ? (
         <p>Nenhum documento fiscal vinculado.</p>
       ) : (
@@ -4773,6 +5390,7 @@ function PodioCotacao({ transportadoras, totalNota }: { transportadoras: Registr
           <small>{indice === 0 ? '1º lugar · melhor oferta' : `${indice + 1}º lugar`}</small>
           <strong>{String(transportadora.nome_fantasia)}</strong>
           <span>{formatarFreteComPercentualNota(transportadora.valor_frete, totalNota)}</span>
+          <ComposicaoRedespacho item={transportadora} modo="compacto" />
           <em>{Number(transportadora.diferenca_percentual ?? 0) === 0 ? 'Vencendo agora' : `+${String(transportadora.diferenca_percentual)}% acima`}</em>
           <b>{String(transportadora.prazo_dias ?? 0)} dias</b>
         </article>
@@ -4856,11 +5474,64 @@ function PreviewTransportadora({ cotacao, itens }: { cotacao: RegistroGenerico; 
   );
 }
 
-function MatrizPermissoes() {
+const nomesModulosPermissao: Record<string, string> = {
+  BUSINESS_INTELLIGENCE: 'Business Intelligence',
+  COTACAO_FRETE: 'Cotação de Frete',
+  CADASTRO_PRODUTO_CENTRAL: 'Cadastro Centralizado',
+  FROTA: 'Frota',
+  KM_MOBILE: 'KM - Mobile',
+  LOGISTICA: 'Logística',
+  PUBLICO_TRANSPORTADORA: 'Transportadora',
+  ADMINISTRACAO: 'Administração',
+  SISTEMA: 'Sistema'
+};
+
+function moduloPermissao(item: RegistroGenerico) {
+  const tipo = String(item.tipo ?? '').toUpperCase();
+  const codigo = String(item.codigo ?? '').toUpperCase();
+  const moduloCodigo = String(item.modulo_codigo ?? '').toUpperCase();
+  if (tipo === 'MODULO') return codigo || 'SISTEMA';
+  if (moduloCodigo) return moduloCodigo;
+  if (codigo.startsWith('BI_') || codigo.includes('BUSINESS_INTELLIGENCE')) return 'BUSINESS_INTELLIGENCE';
+  if (codigo.startsWith('PIM_') || codigo.includes('PRODUTO_CENTRAL') || codigo.includes('_PIM')) return 'CADASTRO_PRODUTO_CENTRAL';
+  if (codigo.startsWith('FROTA_')) return 'FROTA';
+  if (codigo.startsWith('LOGISTICA_')) return 'LOGISTICA';
+  if (codigo.includes('COTACAO') || codigo.includes('FRETE') || codigo.includes('TRANSPORTADORA')) return 'COTACAO_FRETE';
+  if (codigo.includes('USUARIO') || codigo.includes('PERFIL') || codigo.includes('EMPRESA') || codigo.includes('AUDITORIA') || codigo.includes('EMAIL')) return 'ADMINISTRACAO';
+  return 'SISTEMA';
+}
+
+function MatrizPermissoes({ moduloInicial = 'BUSINESS_INTELLIGENCE' }: { moduloInicial?: string } = {}) {
   const [perfis, setPerfis] = useState<RegistroGenerico[]>([]);
   const [perfilId, setPerfilId] = useState<number>(0);
   const [permissoes, setPermissoes] = useState<RegistroGenerico[]>([]);
+  const [abaModulo, setAbaModulo] = useState(moduloInicial);
   const [mensagem, setMensagem] = useState('');
+
+  const permissoesPorModulo = useMemo(() => {
+    const grupos = new Map<string, RegistroGenerico[]>();
+    permissoes.forEach((permissao) => {
+      const modulo = moduloPermissao(permissao);
+      grupos.set(modulo, [...(grupos.get(modulo) ?? []), permissao]);
+    });
+    return Array.from(grupos.entries())
+      .map(([codigo, itens]) => ({
+        codigo,
+        nome: nomesModulosPermissao[codigo] ?? codigo.replace(/_/g, ' '),
+        itens: itens.sort((a, b) => {
+          const pesoTipo = (tipo: unknown) => String(tipo).toUpperCase() === 'MODULO' ? 0 : String(tipo).toUpperCase() === 'MENU' ? 1 : 2;
+          const peso = pesoTipo(a.tipo) - pesoTipo(b.tipo);
+          if (peso !== 0) return peso;
+          return String(a.nome ?? '').localeCompare(String(b.nome ?? ''), 'pt-BR', { numeric: true });
+        })
+      }))
+      .sort((a, b) => {
+        const ordem = ['BUSINESS_INTELLIGENCE', 'COTACAO_FRETE', 'PUBLICO_TRANSPORTADORA', 'LOGISTICA', 'FROTA', 'KM_MOBILE', 'CADASTRO_PRODUTO_CENTRAL', 'ADMINISTRACAO', 'SISTEMA'];
+        return (ordem.indexOf(a.codigo) === -1 ? 999 : ordem.indexOf(a.codigo)) - (ordem.indexOf(b.codigo) === -1 ? 999 : ordem.indexOf(b.codigo));
+      });
+  }, [permissoes]);
+
+  const permissoesAba = permissoesPorModulo.find((grupo) => grupo.codigo === abaModulo)?.itens ?? permissoesPorModulo[0]?.itens ?? [];
 
   useEffect(() => {
     listarPerfis().then((dados: any) => {
@@ -4875,6 +5546,12 @@ function MatrizPermissoes() {
     }
   }, [perfilId]);
 
+  useEffect(() => {
+    if (permissoesPorModulo.length && !permissoesPorModulo.some((grupo) => grupo.codigo === abaModulo)) {
+      setAbaModulo(permissoesPorModulo[0].codigo);
+    }
+  }, [permissoesPorModulo, abaModulo]);
+
   async function salvar() {
     const itens = permissoes
       .filter((item: any) => item.permitido)
@@ -4888,24 +5565,39 @@ function MatrizPermissoes() {
       <header>
         <div>
           <span>Direitos de acesso</span>
-          <h2>Matriz de Permissões</h2>
-          <p>Controle por perfil/setor, incluindo a permissão obrigatória UTILIZA_COTACAO_FRETE.</p>
+          <h2>Permissões</h2>
+          <p>Controle por perfil/setor organizado por módulo, menu e ação.</p>
         </div>
         <select value={perfilId} onChange={(evento) => setPerfilId(Number(evento.target.value))}>
           {perfis.map((perfil) => <option key={String(perfil.id)} value={Number(perfil.id)}>{String(perfil.nome)}</option>)}
         </select>
       </header>
       {mensagem && <div className="sucesso">{mensagem}</div>}
+      <div className="permissoesAbas" role="tablist" aria-label="Módulos de permissões">
+        {permissoesPorModulo.map((grupo) => (
+          <button
+            key={grupo.codigo}
+            className={abaModulo === grupo.codigo ? 'active' : ''}
+            type="button"
+            onClick={() => setAbaModulo(grupo.codigo)}
+          >
+            <span>{grupo.nome}</span>
+            <small>{grupo.itens.length}</small>
+          </button>
+        ))}
+      </div>
       <div className="permissoesGrid">
-        {permissoes.map((permissao, indice) => (
+        {permissoesAba.map((permissao) => (
           <label className={`permissao${String(permissao.tipo).toLowerCase()}`} key={`${String(permissao.tipo)}-${String(permissao.referencia_id)}`}>
             <input
               type="checkbox"
               checked={Boolean(permissao.permitido)}
               onChange={(evento) => {
-                const copia = [...permissoes];
-                copia[indice] = { ...permissao, permitido: evento.target.checked };
-                setPermissoes(copia);
+                setPermissoes((atuais) => atuais.map((item) => (
+                  String(item.tipo) === String(permissao.tipo) && Number(item.referencia_id) === Number(permissao.referencia_id)
+                    ? { ...item, permitido: evento.target.checked }
+                    : item
+                )));
               }}
             />
             <strong>{String(permissao.nome)}</strong>
@@ -4917,6 +5609,280 @@ function MatrizPermissoes() {
         <button className="primary" onClick={salvar}>Salvar permissoes</button>
       </div>
     </section>
+  );
+}
+
+function PortalTransportadora() {
+  const [transportadora, setTransportadora] = useState<RegistroGenerico | null>(null);
+  const [cotacoes, setCotacoes] = useState<RegistroGenerico[]>([]);
+  const [email, setEmail] = useState('');
+  const [senha, setSenha] = useState('');
+  const [erro, setErro] = useState('');
+  const [carregando, setCarregando] = useState(true);
+  const [enviando, setEnviando] = useState(false);
+  const [identidade, setIdentidade] = useState<RegistroGenerico>({});
+  const [filtroPedido, setFiltroPedido] = useState('');
+  const [filtroCidade, setFiltroCidade] = useState('');
+  const [filtroUf, setFiltroUf] = useState('');
+  const [cotacaoAberta, setCotacaoAberta] = useState<RegistroGenerico | null>(null);
+  const [detalheCotacao, setDetalheCotacao] = useState<{ resumo: RegistroGenerico; itens: RegistroGenerico[] } | null>(null);
+  const [valorFrete, setValorFrete] = useState('');
+  const [prazoDias, setPrazoDias] = useState('');
+  const [numeroCotacao, setNumeroCotacao] = useState('');
+  const [observacao, setObservacao] = useState('');
+  const [erroCotacao, setErroCotacao] = useState('');
+  const [carregandoCotacao, setCarregandoCotacao] = useState(false);
+  const [enviandoCotacao, setEnviandoCotacao] = useState(false);
+
+  async function carregarCotacoes() {
+    const dados = await listarCotacoesPortalTransportadora();
+    setCotacoes(dados);
+  }
+
+  useEffect(() => {
+    buscarIdentidadePortalTransportadora().then(setIdentidade).catch(() => undefined);
+    const token = localStorage.getItem('controlSHubTransportadoraToken');
+    if (!token) {
+      setCarregando(false);
+      return;
+    }
+    Promise.all([obterSessaoPortalTransportadora(), listarCotacoesPortalTransportadora()])
+      .then(([sessao, lista]) => {
+        setTransportadora(sessao.transportadora);
+        setCotacoes(lista);
+      })
+      .catch(() => localStorage.removeItem('controlSHubTransportadoraToken'))
+      .finally(() => setCarregando(false));
+  }, []);
+
+  useEffect(() => {
+    if (!transportadora) return;
+    const atualizar = () => carregarCotacoes().catch(() => undefined);
+    const intervalo = window.setInterval(atualizar, 60000);
+    window.addEventListener('focus', atualizar);
+    return () => {
+      window.clearInterval(intervalo);
+      window.removeEventListener('focus', atualizar);
+    };
+  }, [transportadora]);
+
+  async function entrarPortal(evento: FormEvent) {
+    evento.preventDefault();
+    setErro('');
+    setEnviando(true);
+    try {
+      const retorno = await entrarPortalTransportadora(email.trim(), senha);
+      localStorage.setItem('controlSHubTransportadoraToken', retorno.token);
+      setTransportadora(retorno.transportadora);
+      setCotacoes(await listarCotacoesPortalTransportadora());
+      setSenha('');
+    } catch (error) {
+      setErro(error instanceof Error ? error.message : 'Não foi possível acessar o portal.');
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  function sairPortal() {
+    localStorage.removeItem('controlSHubTransportadoraToken');
+    setTransportadora(null);
+    setCotacoes([]);
+    setEmail('');
+  }
+
+  function obterTokenCotacao(item: RegistroGenerico) {
+    const caminho = new URL(String(item.url_publica), window.location.origin).pathname;
+    return decodeURIComponent(caminho.split('/').filter(Boolean).pop() ?? '');
+  }
+
+  async function abrirCotacao(item: RegistroGenerico) {
+    if (String(item.situacao) !== 'PENDENTE' || !item.url_publica) return;
+    setCotacaoAberta(item);
+    setDetalheCotacao(null);
+    setValorFrete('');
+    setPrazoDias('');
+    setNumeroCotacao('');
+    setObservacao('');
+    setErroCotacao('');
+    setCarregandoCotacao(true);
+    try {
+      setDetalheCotacao(await buscarCotacaoPublica(obterTokenCotacao(item)));
+    } catch (error) {
+      setErroCotacao(error instanceof Error ? error.message : 'Não foi possível abrir esta cotação.');
+    } finally {
+      setCarregandoCotacao(false);
+    }
+  }
+
+  async function enviarCotacaoPortal(evento: FormEvent) {
+    evento.preventDefault();
+    if (!cotacaoAberta) return;
+    setErroCotacao('');
+    const valor = interpretarMoedaBrasileira(valorFrete);
+    const prazo = normalizarPrazoDiasTela(prazoDias);
+    if (!Number.isFinite(valor) || valor <= 0) {
+      setErroCotacao('Informe um valor de frete válido.');
+      return;
+    }
+    if (Number.isNaN(prazo)) {
+      setErroCotacao('Informe um prazo entre 0 e 999 dias.');
+      return;
+    }
+    setEnviandoCotacao(true);
+    try {
+      await responderCotacaoPublica(obterTokenCotacao(cotacaoAberta), valor, observacao, prazo, numeroCotacao.trim() || null);
+      setCotacaoAberta(null);
+      setDetalheCotacao(null);
+      await carregarCotacoes();
+    } catch (error) {
+      setErroCotacao(error instanceof Error ? error.message : 'Falha ao enviar a cotação.');
+    } finally {
+      setEnviandoCotacao(false);
+    }
+  }
+
+  if (carregando) {
+    return <main className="portalTransportadora"><div className="portalTransportadoraLoading"><RefreshCw className="girando" /> Carregando portal...</div></main>;
+  }
+
+  if (!transportadora) {
+    return (
+      <main className="portalTransportadora portalLogin" style={identidade.fundo ? { backgroundImage: `linear-gradient(120deg, rgba(6, 23, 38, .96), rgba(8, 55, 48, .88)), url(${String(identidade.fundo)})` } : undefined}>
+        <section className="portalLoginPainel">
+          <div className="portalMarca"><img src={String(identidade.logo ?? '/brand/logo-monvizo-m-transparente.png')} alt={String(identidade.nome ?? 'Monvizo')} /><div><span>{String(identidade.nome ?? 'MONVIZO')}</span><strong>Portal da Transportadora</strong></div></div>
+          <div className="portalLoginTexto">
+            <small>ACESSO EXCLUSIVO</small>
+            <h1>Suas cotações em um só lugar</h1>
+            <p>Consulte solicitações pendentes e envie suas propostas com rapidez e segurança.</p>
+          </div>
+          <form onSubmit={entrarPortal}>
+            <label>E-mail<input type="email" autoComplete="username" value={email} onChange={(evento) => setEmail(evento.target.value)} required /></label>
+            <label>Senha<input type="password" autoComplete="current-password" value={senha} onChange={(evento) => setSenha(evento.target.value)} required /></label>
+            {erro && <div className="alerta">{erro}</div>}
+            <button className="primary" disabled={enviando}>{enviando ? 'Entrando...' : 'Entrar no portal'}</button>
+          </form>
+          <small className="portalAjuda">O acesso é fornecido pela equipe responsável pelas cotações.</small>
+        </section>
+      </main>
+    );
+  }
+
+  const ufsDisponiveis = [...new Set(cotacoes.map((item) => String(item.uf_destino ?? '').trim().toUpperCase()).filter(Boolean))].sort();
+  const cotacoesFiltradas = cotacoes.filter((item) => {
+    const pedido = String(item.numero_pedido ?? item.numero_documento ?? '').toLowerCase();
+    const cidade = String(item.cidade_destino ?? '').toLowerCase();
+    const uf = String(item.uf_destino ?? '').toUpperCase();
+    return (!filtroPedido.trim() || pedido.includes(filtroPedido.trim().toLowerCase()))
+      && (!filtroCidade.trim() || cidade.includes(filtroCidade.trim().toLowerCase()))
+      && (!filtroUf || uf === filtroUf);
+  });
+  const pendentesTotal = cotacoes.filter((item) => String(item.situacao) === 'PENDENTE');
+  const pendentes = cotacoesFiltradas.filter((item) => String(item.situacao) === 'PENDENTE');
+  const expiradas = cotacoesFiltradas.filter((item) => String(item.situacao) === 'EXPIRADA');
+  const resumoModal = detalheCotacao?.resumo ?? {};
+  const cubagemModal = detalheCotacao ? calcularCubagemTotal(resumoModal, detalheCotacao.itens) : 0;
+  const camposModal = detalheCotacao ? [
+    ['Tipo do documento', resumoModal.tipo_documento],
+    ['Documento', resumoModal.numero_documento],
+    ['Cotação', resumoModal.codigo_chave],
+    ['Emitente', resumoModal.empresa_nome_exibido ?? resumoModal.empresa_nome],
+    ['CNPJ emitente', resumoModal.cnpj_emitente ?? '-'],
+    ['Endereço coleta', resumoModal.endereco_coleta ?? resumoModal.loja_origem ?? '-'],
+    ['CEP coleta', resumoModal.cep_coleta ?? '-'],
+    ['Cidade coleta', resumoModal.cidade_coleta ?? '-'],
+    ['UF coleta', resumoModal.uf_coleta ?? '-'],
+    ['Destinatário', resumoModal.nome_destinatario],
+    ['CNPJ destinatário', resumoModal.documento_destinatario ?? '-'],
+    ['Endereço destinatário', resumoModal.endereco_destinatario ?? '-'],
+    ['CEP destinatário', resumoModal.cep_destino ?? '-'],
+    ['Cidade destinatário', resumoModal.cidade_destino ?? '-'],
+    ['UF destino', resumoModal.uf_destino ?? '-'],
+    ['Pessoa física', resumoModal.destinatario_pessoa_fisica ? 'Sim' : 'Não'],
+    ['Valor da mercadoria', formatarMoeda(resumoModal.valor_mercadoria ?? 0)],
+    ...(resumoModal.apresenta_peso === false ? [] : [['Peso real', `${formatarNumero(resumoModal.peso_real ?? 0, 2)} kg`]]),
+    ['Volumes', resumoModal.volumes_total ?? 0],
+    ...(resumoModal.apresenta_cubagem === false ? [] : [['Cubagem total', `${formatarNumero(cubagemModal, 4)} m³`]]),
+    ...(resumoModal.recebe_prazo_solicitado === false ? [] : [['Prazo da venda', `${String(resumoModal.prazo_informado_venda_dias ?? resumoModal.prazo_pedido_dias ?? 0)} dias`]]),
+    ...(resumoModal.possui_deducao_redespacho ? [
+      ['Cotação automática integral', formatarMoeda(resumoModal.valor_tabela_transportadora ?? 0)],
+      ['Redespacho', formatarMoeda(resumoModal.valor_redespacho ?? 0)],
+      ['Valor base da cotação', formatarMoeda(resumoModal.valor_base_transportadora ?? 0)]
+    ] : [])
+  ] : [];
+  return (
+    <main className="portalTransportadora portalFila">
+      <header className="portalTopo">
+        <div className="portalMarca"><img src={String(identidade.logo ?? '/brand/logo-monvizo-m-transparente.png')} alt={String(identidade.nome ?? 'Monvizo')} /><div><span>Portal da Transportadora</span><strong>{String(transportadora.nome)}</strong></div></div>
+        <div className="portalUsuario"><span>{String(transportadora.email)}</span><button className="ghost" onClick={sairPortal}><LogOut size={16} /> Sair</button></div>
+      </header>
+      <section className="portalConteudo">
+        <div className="portalBoasVindas">
+          <div><small>COTAÇÕES DISPONÍVEIS</small><h1>Olá, {String(transportadora.nome)}</h1><p>Preencha as propostas pendentes. A lista é atualizada automaticamente.</p></div>
+          <div className="portalIndicador"><strong>{pendentesTotal.length}</strong><span>{pendentesTotal.length === 1 ? 'cotação aguardando' : 'cotações aguardando'}</span></div>
+        </div>
+
+        <div className="portalFiltros">
+          <label>Pedido<input placeholder="Código do pedido" value={filtroPedido} onChange={(evento) => setFiltroPedido(evento.target.value)} /></label>
+          <label>Cidade<input placeholder="Cidade de destino" value={filtroCidade} onChange={(evento) => setFiltroCidade(evento.target.value)} /></label>
+          <label>UF<select value={filtroUf} onChange={(evento) => setFiltroUf(evento.target.value)}><option value="">Todas</option>{ufsDisponiveis.map((uf) => <option key={uf} value={uf}>{uf}</option>)}</select></label>
+          {(filtroPedido || filtroCidade || filtroUf) && <button className="ghost" onClick={() => { setFiltroPedido(''); setFiltroCidade(''); setFiltroUf(''); }}>Limpar filtros</button>}
+        </div>
+
+        <section className="portalSecao">
+          <header><div><h2>Pendentes</h2><p>Solicitações disponíveis para resposta.</p></div><button className="ghost" onClick={() => carregarCotacoes()}><RefreshCw size={16} /> Atualizar</button></header>
+          <div className="portalCotacoesGrade">
+            {pendentes.map((item) => (
+              <article className="portalCotacaoCard" key={String(item.token_id)}>
+                <div className="portalCotacaoStatus"><span>Pendente</span><small>até {formatarDataHoraBrasileira(item.expira_em)}</small></div>
+                <h3>Pedido {String(item.numero_pedido ?? item.numero_documento)}</h3>
+                <p>{String(item.nome_destinatario ?? '-')}</p>
+                <div className="portalCotacaoDestino"><strong>{String(item.cidade_destino ?? '-')} / {String(item.uf_destino ?? '-')}</strong><span>{formatarNumero(item.cubagem_total ?? 0, 4)} m³ · {formatarNumero(item.peso_real ?? 0, 2)} kg</span></div>
+                <div className="portalCotacaoResumo"><span>Valor da mercadoria</span><strong>{formatarMoeda(item.valor_mercadoria ?? 0)}</strong></div>
+                <button className="primary" onClick={() => abrirCotacao(item)}>Preencher cotação</button>
+              </article>
+            ))}
+            {pendentes.length === 0 && <div className="portalVazio"><ShieldCheck size={34} /><strong>Tudo em dia</strong><p>Não há cotações aguardando preenchimento.</p></div>}
+          </div>
+        </section>
+
+        {expiradas.length > 0 && <section className="portalSecao portalExpiradas">
+          <header><div><h2>Expiradas</h2><p>Solicitações cujo prazo de resposta terminou.</p></div></header>
+          <div className="portalCotacoesGrade">
+            {expiradas.map((item) => <article className="portalCotacaoCard expirada" key={String(item.token_id)}><div className="portalCotacaoStatus"><span>Expirada</span><small>{formatarDataHoraBrasileira(item.expira_em)}</small></div><h3>Pedido {String(item.numero_pedido ?? item.numero_documento)}</h3><p>{String(item.nome_destinatario ?? '-')}</p><div className="portalCotacaoDestino"><strong>{String(item.cidade_destino ?? '-')} / {String(item.uf_destino ?? '-')}</strong></div></article>)}
+          </div>
+        </section>}
+      </section>
+      {cotacaoAberta && (
+        <div className="portalModalFundo" onMouseDown={(evento) => { if (evento.target === evento.currentTarget && !enviandoCotacao) setCotacaoAberta(null); }}>
+          <section className="portalModalCotacao" role="dialog" aria-modal="true" aria-label="Preencher cotação">
+            <header><div><small>PROPOSTA DE FRETE</small><h2>Pedido {String(cotacaoAberta.numero_pedido ?? cotacaoAberta.numero_documento)}</h2><p>{String(cotacaoAberta.nome_destinatario ?? '-')} · {String(cotacaoAberta.cidade_destino ?? '-')} / {String(cotacaoAberta.uf_destino ?? '-')}</p></div><button className="ghost" type="button" onClick={() => setCotacaoAberta(null)} disabled={enviandoCotacao}>Fechar</button></header>
+            {carregandoCotacao && <div className="portalModalCarregando"><RefreshCw className="girando" /> Carregando dados...</div>}
+            {erroCotacao && <div className="alerta">{erroCotacao}</div>}
+            {detalheCotacao && (
+              <form onSubmit={enviarCotacaoPortal}>
+                <div className="portalModalIdentidade">
+                  <img src={String(resumoModal.empresa_logo ?? identidade.logo ?? '/brand/logo-monvizo-m-transparente.png')} alt={String(resumoModal.empresa_nome_exibido ?? identidade.nome ?? 'Empresa')} />
+                  <strong>{String(resumoModal.empresa_nome_exibido ?? resumoModal.empresa_nome ?? identidade.nome ?? 'Empresa')}</strong>
+                  <span>Cotação de frete</span>
+                </div>
+                <div className="portalModalDestaque"><div><span>TRANSPORTADORA</span><strong>{String(resumoModal.transportadora_nome ?? transportadora.nome)}</strong></div><p>Documento {String(resumoModal.numero_documento ?? '-')} · Chave {String(resumoModal.codigo_chave ?? '-')}</p></div>
+                <div className="portalModalDados">
+                  {camposModal.map(([rotulo, valor]) => <article key={String(rotulo)}><span>{String(rotulo)}</span><strong>{String(valor ?? '-')}</strong></article>)}
+                </div>
+                {resumoModal.apresenta_lista_produtos !== false && detalheCotacao.itens.length > 0 && <div className="portalModalProdutos"><h3>Produtos da cotação</h3><div className="tabelaWrap"><table><thead><tr><th>Código</th><th>Descrição</th><th>Qtd.</th><th>Cubagem</th><th>Largura</th><th>Altura</th><th>Comprimento</th><th>Peso</th></tr></thead><tbody>{detalheCotacao.itens.map((item, indice) => <tr key={`${String(item.codigo_item ?? '')}-${indice}`}><td>{String(item.codigo_item ?? '-')}</td><td>{String(item.descricao_item ?? '-')}</td><td>{formatarNumero(item.quantidade ?? 0, 2)}</td><td>{formatarNumero(item.cubagem_item ?? item.cubagem_por_item ?? item.cubagem ?? 0, 4)}</td><td>{String(item.largura ?? '-')}</td><td>{String(item.altura ?? '-')}</td><td>{String(item.comprimento ?? '-')}</td><td>{formatarNumero(item.peso_item ?? 0, 2)}</td></tr>)}</tbody></table></div></div>}
+                <div className="portalModalCampos portalModalResposta">
+                  <label>Valor do frete (R$)<input autoFocus inputMode="decimal" placeholder="0,00" value={valorFrete} onChange={(evento) => setValorFrete(evento.target.value)} required /></label>
+                  {detalheCotacao.resumo.exige_prazo_resposta !== false && <label>Prazo em dias<input type="number" min="0" max="999" value={prazoDias} onChange={(evento) => setPrazoDias(evento.target.value)} required={Boolean(detalheCotacao.resumo.prazo_resposta_obrigatorio)} /></label>}
+                  {Boolean(detalheCotacao.resumo.solicita_numero_cotacao) && <label>Número da cotação<input value={numeroCotacao} onChange={(evento) => setNumeroCotacao(evento.target.value)} /></label>}
+                  <label className="campoLargo">Observação<textarea rows={3} value={observacao} onChange={(evento) => setObservacao(evento.target.value)} /></label>
+                </div>
+                <div className="portalModalAcoes"><button type="button" className="ghost" onClick={() => window.open(String(cotacaoAberta.url_publica), '_blank', 'noopener,noreferrer')}>Ver no link</button><button type="button" className="ghost" onClick={() => setCotacaoAberta(null)} disabled={enviandoCotacao}>Cancelar</button><button className="primary" disabled={enviandoCotacao}>{enviandoCotacao ? 'Enviando...' : 'Enviar cotação'}</button></div>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
+    </main>
   );
 }
 
@@ -4959,6 +5925,9 @@ function PaginaPublicaCotacao({ token }: { token: string }) {
       }
       const resposta = await responderCotacaoPublica(token, valorInformado, observacao, prazoValidado, numeroCotacaoTransportadora.trim() || null);
       setMensagem(String((resposta as any).mensagem ?? 'Operação concluída.'));
+      if (new URLSearchParams(window.location.search).get('origem') === 'portal' && localStorage.getItem('controlSHubTransportadoraToken')) {
+        window.setTimeout(() => { window.location.href = '/portal/transportadora'; }, 1200);
+      }
     } catch (error) {
       setErro(error instanceof Error ? error.message : 'Falha ao responder cotação.');
     }
@@ -4987,7 +5956,11 @@ function PaginaPublicaCotacao({ token }: { token: string }) {
     ...(resumo.apresenta_peso === false ? [] : [['Peso Real', resumo.peso_real]]),
     ['Volumes Total', resumo.volumes_total],
     ...(resumo.apresenta_cubagem === false ? [] : [['Cubagem Total', formatarNumero(cubagemTotalPublica, 4)]]),
-    ['Total do Frete', formatarMoeda(valorFrete || resumo.valor_solicitado || 0)],
+    ...(resumo.possui_deducao_redespacho ? [
+      ['Cotação automática integral', formatarMoeda(resumo.valor_tabela_transportadora ?? 0)],
+      ['(-) Redespacho', formatarMoeda(resumo.valor_redespacho ?? 0)],
+      ['Valor base para sua cotação', formatarMoeda(resumo.valor_base_transportadora ?? 0)]
+    ] : [['Total do Frete', formatarMoeda(valorFrete || resumo.valor_solicitado || 0)]]),
     ...(resumo.recebe_prazo_solicitado === false ? [] : [['Prazo informado na venda', `${String(resumo.prazo_informado_venda_dias ?? resumo.prazo_pedido_dias ?? 0)} dias`]]),
     ['Prazo tabela', `${String(resumo.prazo_tabela_transportadora ?? resumo.menor_prazo_atual ?? 0)} dias`],
     ...(resumo.apresenta_valor_tabela === false || valorTabelaPublico <= 0 ? [] : [
@@ -6085,6 +7058,15 @@ function TransportadorasOperacional() {
   const [filtro, setFiltro] = useState('');
   const [filtroAceitaCotacao, setFiltroAceitaCotacao] = useState('');
   const [versao, setVersao] = useState(0);
+  const [credencialPortal, setCredencialPortal] = useState<RegistroGenerico | null>(null);
+  const [gerandoAcessoId, setGerandoAcessoId] = useState<number | null>(null);
+  const [erroPortal, setErroPortal] = useState('');
+  const [transportadoraPendencias, setTransportadoraPendencias] = useState<RegistroGenerico | null>(null);
+  const [pendenciasPortal, setPendenciasPortal] = useState<RegistroGenerico[]>([]);
+  const [carregandoPendencias, setCarregandoPendencias] = useState(false);
+  const [filtroPedidoPendencia, setFiltroPedidoPendencia] = useState('');
+  const [filtroCidadePendencia, setFiltroCidadePendencia] = useState('');
+  const [filtroUfPendencia, setFiltroUfPendencia] = useState('');
 
   async function carregar() {
     const dados = await listarTransportadoras();
@@ -6098,6 +7080,53 @@ function TransportadorasOperacional() {
       return passouBusca && passouAceita;
     });
   }
+
+  async function gerarAcesso(linha: RegistroGenerico, recarregar: () => Promise<void>) {
+    setErroPortal('');
+    setGerandoAcessoId(Number(linha.id));
+    try {
+      const acesso = await gerarAcessoPortalTransportadora(Number(linha.id));
+      const portalInformado = String(acesso.portal_url ?? '/portal/transportadora');
+      setCredencialPortal({
+        ...acesso,
+        portal_url_completa: /^https?:\/\//i.test(portalInformado)
+          ? portalInformado
+          : `${window.location.origin}${portalInformado}`
+      });
+      await recarregar();
+    } catch (error) {
+      setErroPortal(error instanceof Error ? error.message : 'Não foi possível gerar o acesso.');
+    } finally {
+      setGerandoAcessoId(null);
+    }
+  }
+
+  async function abrirPendencias(linha: RegistroGenerico) {
+    setErroPortal('');
+    setTransportadoraPendencias(linha);
+    setPendenciasPortal([]);
+    setFiltroPedidoPendencia('');
+    setFiltroCidadePendencia('');
+    setFiltroUfPendencia('');
+    setCarregandoPendencias(true);
+    try {
+      setPendenciasPortal(await listarPendenciasPortalTransportadoraInterno(Number(linha.id)));
+    } catch (error) {
+      setErroPortal(error instanceof Error ? error.message : 'Não foi possível consultar as pendências.');
+    } finally {
+      setCarregandoPendencias(false);
+    }
+  }
+
+  const ufsPendencias = [...new Set(pendenciasPortal.map((item) => String(item.uf_destino ?? '').trim().toUpperCase()).filter(Boolean))].sort();
+  const pendenciasFiltradas = pendenciasPortal.filter((item) => {
+    const pedido = String(item.numero_pedido ?? item.numero_documento ?? '').toLowerCase();
+    const cidade = String(item.cidade_destino ?? '').toLowerCase();
+    const uf = String(item.uf_destino ?? '').toUpperCase();
+    return (!filtroPedidoPendencia.trim() || pedido.includes(filtroPedidoPendencia.trim().toLowerCase()))
+      && (!filtroCidadePendencia.trim() || cidade.includes(filtroCidadePendencia.trim().toLowerCase()))
+      && (!filtroUfPendencia || uf === filtroUfPendencia);
+  });
 
   return (
     <>
@@ -6115,9 +7144,26 @@ function TransportadorasOperacional() {
         titulo="Transportadoras"
         subtitulo="Transportadoras disponíveis para cotação automática e retorno público por link."
         carregar={carregar}
-        colunas={['codigo_interno', 'nome_fantasia', 'documento', 'email', 'aceita_cotacao_externa', 'escolher_automaticamente_se_pedido', 'ativa']}
+        colunas={['codigo_interno', 'nome_fantasia', 'documento', 'email', 'portal_acesso_ativo', 'portal_ultimo_acesso_em', 'aceita_cotacao_externa', 'possui_deducao_redespacho', 'valor_deducao_redespacho', 'escolher_automaticamente_se_pedido', 'ativa']}
         salvar={salvarTransportadora}
         excluir={excluirTransportadora}
+        acoesLinha={(linha, recarregar) => (
+          <>
+            <button className="ghost" onClick={(evento) => { evento.stopPropagation(); abrirPendencias(linha); }}>Ver pendências</button>
+            <button
+              className="ghost"
+              disabled={gerandoAcessoId === Number(linha.id)}
+              onClick={(evento) => {
+                evento.stopPropagation();
+                gerarAcesso(linha, recarregar);
+              }}
+            >
+              {gerandoAcessoId === Number(linha.id)
+                ? 'Gerando...'
+                : linha.portal_acesso_ativo ? 'Regenerar acesso' : 'Gerar acesso'}
+            </button>
+          </>
+        )}
         camposFormulario={[
           { nome: 'codigo_interno', rotulo: 'Código interno' },
           { nome: 'razao_social', rotulo: 'Razão social' },
@@ -6128,6 +7174,15 @@ function TransportadorasOperacional() {
           { nome: 'responsavel', rotulo: 'Responsável' },
           { nome: 'aceita_cotacao_externa', rotulo: 'Aceita cotação externa', tipo: 'checkbox' },
           { nome: 'escolher_automaticamente_se_pedido', rotulo: 'Escolher automaticamente se estiver no pedido', tipo: 'checkbox' },
+          { nome: 'possui_deducao_redespacho', rotulo: 'Possui dedução de redespacho', tipo: 'checkbox' },
+          {
+            nome: 'valor_deducao_redespacho',
+            rotulo: 'Dedução de redespacho por m³',
+            tipo: 'number',
+            passo: '0.01',
+            dica: 'Este valor será multiplicado pela cubagem total da cotação.',
+            habilitadoQuando: (dados) => Boolean(dados.possui_deducao_redespacho)
+          },
           { nome: 'apresenta_menor_cotacao', rotulo: 'Mostrar menor cotação', tipo: 'checkbox' },
           { nome: 'apresenta_cubagem', rotulo: 'Mostrar cubagem', tipo: 'checkbox' },
           { nome: 'apresenta_peso', rotulo: 'Mostrar peso', tipo: 'checkbox' },
@@ -6141,6 +7196,55 @@ function TransportadorasOperacional() {
           { nome: 'ativa', rotulo: 'Ativa', tipo: 'checkbox' }
         ]}
       />
+      {erroPortal && <div className="alerta acessoPortalAviso">{erroPortal}</div>}
+      <PainelContextual
+        aberto={Boolean(credencialPortal)}
+        titulo="Acesso da transportadora"
+        subtitulo={credencialPortal ? String(credencialPortal.transportadora_nome ?? '') : undefined}
+        aoFechar={() => setCredencialPortal(null)}
+      >
+        {credencialPortal && (
+          <section className="credencialPortalTransportadora">
+            <div className="credencialPortalSucesso">
+              <ShieldCheck size={26} />
+              <div>
+                <strong>Acesso gerado com sucesso</strong>
+                <p>A senha abaixo é a senha inicial e será redefinida sempre que o acesso for regenerado.</p>
+              </div>
+            </div>
+            <div className="credencialPortalGrade">
+              <article><span>Portal</span><strong>{String(credencialPortal.portal_url_completa)}</strong></article>
+              <article className="credencialPortalUsuarios"><span>Usuários gerados</span>{(credencialPortal.usuarios ?? []).map((usuarioPortal: RegistroGenerico) => <div key={String(usuarioPortal.email)}><strong>{String(usuarioPortal.email)}</strong><b>Senha: {String(usuarioPortal.senha_inicial)}</b></div>)}</article>
+            </div>
+            <div className="credencialPortalAcoes">
+              <button className="ghost" onClick={() => navigator.clipboard.writeText(String(credencialPortal.portal_url_completa))}>Copiar link</button>
+              <button className="ghost" onClick={() => navigator.clipboard.writeText(`Portal: ${String(credencialPortal.portal_url_completa)}\n${(credencialPortal.usuarios ?? []).map((usuarioPortal: RegistroGenerico) => `E-mail: ${String(usuarioPortal.email)} | Senha inicial: ${String(usuarioPortal.senha_inicial)}`).join('\n')}`)}>Copiar acessos</button>
+              <button className="primary" onClick={() => window.open(String(credencialPortal.portal_url_completa), '_blank', 'noopener,noreferrer')}>Abrir portal</button>
+            </div>
+          </section>
+        )}
+      </PainelContextual>
+      <PainelContextual
+        aberto={Boolean(transportadoraPendencias)}
+        titulo="Pendências do portal"
+        subtitulo={transportadoraPendencias ? String(transportadoraPendencias.nome_fantasia ?? transportadoraPendencias.razao_social ?? '') : undefined}
+        aoFechar={() => setTransportadoraPendencias(null)}
+      >
+        <section className="pendenciasPortalInterno">
+          <div className="pendenciasPortalResumo"><div><span>PENDÊNCIAS DA TRANSPORTADORA</span><strong>{pendenciasPortal.filter((item) => String(item.situacao) === 'PENDENTE').length}</strong><p>cotações aguardando resposta</p></div><ShieldCheck size={32} /></div>
+          <div className="pendenciasPortalFiltros">
+            <label>Pedido<input placeholder="Código do pedido" value={filtroPedidoPendencia} onChange={(evento) => setFiltroPedidoPendencia(evento.target.value)} /></label>
+            <label>Cidade<input placeholder="Cidade de destino" value={filtroCidadePendencia} onChange={(evento) => setFiltroCidadePendencia(evento.target.value)} /></label>
+            <label>UF<select value={filtroUfPendencia} onChange={(evento) => setFiltroUfPendencia(evento.target.value)}><option value="">Todas</option>{ufsPendencias.map((uf) => <option key={uf} value={uf}>{uf}</option>)}</select></label>
+            {(filtroPedidoPendencia || filtroCidadePendencia || filtroUfPendencia) && <button className="ghost" onClick={() => { setFiltroPedidoPendencia(''); setFiltroCidadePendencia(''); setFiltroUfPendencia(''); }}>Limpar</button>}
+          </div>
+          {carregandoPendencias && <div className="portalModalCarregando"><RefreshCw className="girando" /> Consultando pendências...</div>}
+          {!carregandoPendencias && <div className="tabelaWrap"><table><thead><tr><th>Pedido</th><th>Cliente</th><th>Destino</th><th>Enviado em</th><th>Validade</th><th>Status</th><th>Ação</th></tr></thead><tbody>
+            {pendenciasFiltradas.map((item) => <tr key={String(item.token_id)}><td><strong>{String(item.numero_pedido ?? item.numero_documento)}</strong></td><td>{String(item.nome_destinatario ?? '-')}</td><td>{String(item.cidade_destino ?? '-')} / {String(item.uf_destino ?? '-')}</td><td>{formatarDataHoraBrasileira(item.gerado_em)}</td><td>{formatarDataHoraBrasileira(item.expira_em)}</td><td><span className={`portalStatusInterno ${String(item.situacao).toLowerCase()}`}>{String(item.situacao)}</span></td><td><button className="ghost" onClick={() => window.open(String(item.url_publica), '_blank', 'noopener,noreferrer')}>Visualizar link</button></td></tr>)}
+            {pendenciasFiltradas.length === 0 && <tr><td colSpan={7}>Nenhuma cotação encontrada para os filtros informados.</td></tr>}
+          </tbody></table></div>}
+        </section>
+      </PainelContextual>
     </>
   );
 }
@@ -6606,14 +7710,20 @@ function SelecaoModulo({
   };
   const moduloKmMobile = {
     id: 'km_mobile',
-    nome: 'KM Mobile',
+    nome: 'KM - Mobile',
     descricao: 'Aplicativo mobile para motoristas e mecanicos apontarem KM pelo celular.'
   };
+  const moduloLogistica = {
+    id: 'logistica',
+    nome: 'Logistica',
+    descricao: 'Montagem de cargas, leitura de notas, MDF-e, romaneio e percursos por UF.'
+  };
   const podeCotacao = usuario.superadmin || usuario.administrador || usuario.permissoes?.includes('UTILIZA_COTACAO_FRETE');
-  const podePim = usuario.superadmin || usuario.administrador || usuario.permissoes?.includes('VISUALIZAR_CADASTRO_PRODUTO_CENTRAL') || usuario.permissoes?.includes('PIM_VISUALIZAR_DASHBOARD');
-  const podeBi = usuario.superadmin || usuario.administrador || usuario.permissoes?.includes('VISUALIZAR_BUSINESS_INTELLIGENCE');
+  const podePim = usuario.superadmin || usuario.administrador || usuario.permissoes?.some(p=>['VISUALIZAR_CADASTRO_PRODUTO_CENTRAL','PIM_VISUALIZAR_DASHBOARD','PIM_VISUALIZAR_APROVACAO','PIM_APROVAR','APROVAR_PRODUTO_PIM','PIM_REJEITAR'].includes(p));
+  const podeBi = usuario.permissoes?.includes('BI_WORKFLOW_CONSULTAR') || usuario.superadmin || usuario.administrador || usuario.permissoes?.includes('VISUALIZAR_BUSINESS_INTELLIGENCE') || usuario.permissoes?.includes('BI_VISUALIZAR_CONTAS_RECEBER') || usuario.permissoes?.includes('BI_VISUALIZAR_AMAZON');
   const podeFrota = usuario.superadmin || usuario.administrador || usuario.permissoes?.includes('FROTA_ACESSAR');
   const podeKmMobile = usuario.superadmin || usuario.administrador || usuario.permissoes?.includes('FROTA_MOBILE_KM') || usuario.permissoes?.includes('FROTA_LANCAR_KM');
+  const podeLogistica = usuario.superadmin || usuario.administrador || usuario.permissoes?.includes('LOGISTICA_ACESSAR');
 
   return (
     <main className="selecaoModulo">
@@ -6646,12 +7756,17 @@ function SelecaoModulo({
         {podeBi && <button className="moduloCard moduloCardBi" onClick={() => aoAbrirModulo('business_intelligence')}>
           <strong><BarChart3 size={42} /></strong>
           <span>{moduloBusinessIntelligence.nome}</span>
-          <small>{podeBi ? moduloBusinessIntelligence.descricao : 'Sem permissao: VISUALIZAR_BUSINESS_INTELLIGENCE'}</small>
+          <small>{podeBi ? moduloBusinessIntelligence.descricao : 'Sem permissao: VISUALIZAR_BUSINESS_INTELLIGENCE ou BI_VISUALIZAR_CONTAS_RECEBER'}</small>
         </button>}
         {podeFrota && <button className="moduloCard" onClick={() => aoAbrirModulo('frota')}>
           <strong><LogoFrota /></strong>
           <span>{moduloFrota.nome}</span>
           <small>{podeFrota ? moduloFrota.descricao : 'Sem permissao: FROTA_ACESSAR'}</small>
+        </button>}
+        {podeLogistica && <button className="moduloCard" onClick={() => aoAbrirModulo('logistica')}>
+          <strong><LogoLogistica /></strong>
+          <span>{moduloLogistica.nome}</span>
+          <small>{moduloLogistica.descricao}</small>
         </button>}
         {podeKmMobile && <button className="moduloCard moduloCardKmMobile" onClick={() => aoAbrirModulo('km_mobile')}>
           <strong><LogoKm /></strong>
@@ -6664,14 +7779,19 @@ function SelecaoModulo({
 }
 
 export function App() {
+  const [restaurandoSessao,RSessao]=useState(()=>Boolean(localStorage.getItem('controlSHubToken'))),[erroRestauracao,ERSessao]=useState(''),[tentativaSessao,TSessao]=useState(0);
   const [usuario, setUsuario] = useState<UsuarioLogado | null>(null);
   const [empresas, setEmpresas] = useState<EmpresaUsuario[]>([]);
   const [empresaAtiva, setEmpresaAtiva] = useState<EmpresaUsuario | null>(null);
   const [tela, setTela] = useState<TelaAtual>(() => obterTelaPelaRota());
   const [moduloAberto, setModuloAberto] = useState(false);
   const [moduloAtual, setModuloAtual] = useState<ModuloAtual>(() => obterModuloPelaRota());
-  const [menuRecolhido, setMenuRecolhido] = useState(false);
+  const [menuRecolhido, setMenuRecolhido] = useState(true);
+ const [mobileLogistica,ML]=useState(()=>window.matchMedia('(max-width: 760px)').matches),[menuMobileAberto,MA]=useState(false),[editarMenusMobile,EM]=useState(false),[rascunhoMobile,RM]=useState<string[]>([]),[erroMenusMobile,ErroMM]=useState(''),[salvandoMenusMobile,SalvarMM]=useState(false);
+ useEffect(()=>{const media=window.matchMedia('(max-width: 760px)'),alterar=()=>{ML(media.matches);MA(false);};media.addEventListener('change',alterar);return()=>media.removeEventListener('change',alterar);},[]);
+ useEffect(()=>{if(!menuMobileAberto)return;const key=(e:KeyboardEvent)=>{if(e.key==='Escape')MA(false);};document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);},[menuMobileAberto]);
   const [perfisCadastro, setPerfisCadastro] = useState<RegistroGenerico[]>([]);
+  const [usuariosDecisCadastro,setUsuariosDecisCadastro]=useState<RegistroGenerico[]>([]),[erroUsuariosDecis,setErroUsuariosDecis]=useState('');
   const [usuariosCadastro, setUsuariosCadastro] = useState<RegistroGenerico[]>([]);
   const [emailConfiguracoesCadastro, setConfiguracoesEmailCadastro] = useState<RegistroGenerico[]>([]);
   const [cotacaoParaAbrir, setCotacaoParaAbrir] = useState<string | number | null>(null);
@@ -6692,7 +7812,7 @@ export function App() {
     setEmpresas(empresasUsuario);
     setEmpresaAtiva(empresasUsuario.find((empresa) => empresa.padrao) ?? empresasUsuario[0] ?? null);
     setPreferenciasInterface(preferencias);
-    setMenuRecolhido(Boolean(preferencias.menu_recolhido));
+    setMenuRecolhido(preferencias.menu_recolhido===undefined?true:Boolean(preferencias.menu_recolhido));
     if (ordemMenusUsuario.length) {
       setOrdemMenus([...ordemMenusUsuario, ...menus.map((item: any) => item.id).filter((id) => !ordemMenusUsuario.includes(id))]);
     }
@@ -6731,19 +7851,12 @@ export function App() {
 
 
   useEffect(() => {
-    const tokenSalvo = localStorage.getItem('controlSHubToken');
-    if (!tokenSalvo || usuario) {
-      return;
-    }
-
-    obterSessaoAtualLocal()
-      .then((dados) => {
-        aoEntrar({ ...dados.usuario, permissoes: dados.permissoes }, dados.empresas);
-      })
-      .catch(() => {
-        localStorage.removeItem('controlSHubToken');
-      });
-  }, [usuario]);
+    const tokenSalvo=localStorage.getItem('controlSHubToken');if(!tokenSalvo||usuario){RSessao(false);return;}
+    let ativo=true,timer:ReturnType<typeof setTimeout>|undefined;RSessao(true);
+    obterSessaoAtualLocal().then(dados=>{if(!ativo||localStorage.getItem('controlSHubToken')!==tokenSalvo)return;aoEntrar({...dados.usuario,permissoes:dados.permissoes},dados.empresas);ERSessao('');RSessao(false);})
+    .catch(e=>{if(!ativo)return;if(e.status===401||e.status===403){if(localStorage.getItem('controlSHubToken')===tokenSalvo)localStorage.removeItem('controlSHubToken');RSessao(false);return;}ERSessao('Conexão temporariamente indisponível. Sua sessão foi preservada; tentando reconectar…');timer=setTimeout(()=>TSessao(v=>v+1),5000);});
+    return()=>{ativo=false;if(timer)clearTimeout(timer);};
+  },[usuario,tentativaSessao]);
 
   useEffect(() => {
     const aoAlterarRota = () => {
@@ -6767,9 +7880,11 @@ export function App() {
     }
   }, [usuario]);
 
+  useEffect(()=>{if(!usuario||!['usuarios','biUsuarios','pimUsuarios'].includes(tela)||(!usuario.administrador&&!usuario.superadmin))return;let ativo=true;setErroUsuariosDecis('');consultarWmsCadastro<RegistroGenerico[]>('usuarios-decis').then(r=>{if(ativo)setUsuariosDecisCadastro(r);}).catch(e=>{if(ativo)setErroUsuariosDecis('Não foi possível carregar os usuários do Decis. Reabra a tela para tentar novamente. '+e.message);});return()=>{ativo=false;};},[usuario?.id,usuario?.empresaAtivaId,tela]);
   const tokenPublico = window.location.pathname.startsWith('/cotacao/token/')
     ? window.location.pathname.replace('/cotacao/token/', '')
     : '';
+  const portalTransportadora = window.location.pathname.toLowerCase().replace(/\/$/, '') === '/portal/transportadora';
 
   const menusBase = moduloAtual === 'cadastro_produto_central'
     ? menusCadastroProduto
@@ -6777,7 +7892,12 @@ export function App() {
       ? menusBusinessIntelligence as { id: TelaAtual; nome: string; icone: typeof LayoutDashboard }[]
       : moduloAtual === 'frota'
         ? menusFrota as { id: TelaAtual; nome: string; icone: typeof LayoutDashboard }[]
-        : menus;
+        : moduloAtual === 'logistica'
+          ? [
+            ...(menusLogistica as { id: TelaAtual; nome: string; icone: typeof LayoutDashboard; grupo?: string }[]),
+            ...((usuario?.administrador || usuario?.superadmin) ? menusAdminModulo.map(item => ({ ...item, grupo: 'Configurações' })) : [])
+          ]
+          : menus;
   const podeVerMenuAtual = (item: { id: TelaAtual }) => {
     if (!usuario) {
       return true;
@@ -6791,18 +7911,26 @@ export function App() {
     if (moduloAtual === 'frota') {
       return usuarioPodeVerMenuFrota(usuario, item.id);
     }
+    if (moduloAtual === 'logistica') {
+      const menu=menusBase.find(m=>m.id===item.id) as {grupo?:string}|undefined;
+      if(menu?.grupo==='Configurações'&&item.id!=='logisticaExcecoesSerie'&&item.id!=='logisticaVeiculosTransportadora'&&!podeVerConfiguracoesLogistica(usuario))return false;
+      if(menusAdminModulo.some(m=>m.id===item.id))return Boolean(usuario.administrador||usuario.superadmin);
+      return usuarioPodeVerMenuLogistica(usuario, item.id);
+    }
     return usuarioPodeVerMenu(usuario, item.id);
   };
   const menusPermitidos = usuario ? menusBase.filter((item) => podeVerMenuAtual(item)) : [];
   const menusOrdenados = ordemMenus
     .map((id) => menusPermitidos.find((item: any) => item.id === id))
     .filter(Boolean) as typeof menusBase;
-  const menusVisiveis = [
+  const menusDesktop = [
     ...menusOrdenados,
     ...menusPermitidos.filter((item) => !menusOrdenados.some((menu) => menu.id === item.id))
   ];
+  const menusMobile=configurarNavegacaoMobile(menusDesktop,preferenciasInterface.logistica_menus_mobile);
+  const menusVisiveis=moduloAtual==='logistica'&&mobileLogistica?menusMobile:menusDesktop;
   const titulo = menusBase.find((item: any) => item.id === tela)?.nome ?? 'Control S Hub';
-  const telaAtualPermitida = usuario ? podeVerMenuAtual({ id: tela }) : true;
+  const telaAtualPermitida = usuario ? podeVerMenuAtual({ id: tela })&&(!(moduloAtual==='logistica'&&mobileLogistica)||menusMobile.some(m=>m.id===tela)) : true;
 
   useEffect(() => {
     if (usuario && moduloAberto && !telaAtualPermitida && menusVisiveis.length) {
@@ -6815,7 +7943,12 @@ export function App() {
     return <PaginaPublicaCotacao token={tokenPublico} />;
   }
 
+  if (portalTransportadora) {
+    return <PortalTransportadora />;
+  }
+
   if (!usuario) {
+    if(restaurandoSessao)return <main className="loginPagina"><section className="loginCard" role="status"><h2>Restabelecendo sua sessão</h2><p>{erroRestauracao||'Conectando ao Control S Hub…'}</p><button type="button" onClick={()=>TSessao(v=>v+1)}>Tentar agora</button></section></main>;
     return <Login aoEntrar={aoEntrar} />;
   }
 
@@ -6827,7 +7960,17 @@ export function App() {
         empresas={empresas}
         aoTrocarEmpresa={alterarEmpresaAtiva}
         aoAbrirModulo={(modulo) => {
-          const telaInicial = modulo === 'cadastro_produto_central' ? 'pimDashboard' : modulo === 'business_intelligence' ? 'biDashboards' : modulo === 'frota' ? 'frotaDashboard' : modulo === 'km_mobile' ? 'frotaKmMobile' : 'dashboard';
+          const telaInicial = modulo === 'cadastro_produto_central'
+            ? 'pimDashboard'
+            : modulo === 'business_intelligence'
+              ? (usuarioPodeBi(usuario, ['VISUALIZAR_BUSINESS_INTELLIGENCE']) ? 'biDashboards' : usuarioPodeBi(usuario, ['BI_VISUALIZAR_CONTAS_RECEBER']) ? 'biContasReceber' : usuarioPodeBi(usuario, ['BI_WORKFLOW_CONSULTAR']) ? 'biWorkflow' : 'biAmazon')
+              : modulo === 'frota'
+                ? 'frotaDashboard'
+                : modulo === 'logistica'
+                  ? 'logisticaCargas'
+                  : modulo === 'km_mobile'
+                    ? 'frotaKmMobile'
+                    : 'dashboard';
           setModuloAtual(modulo);
           setTela(telaInicial);
           setModuloAberto(true);
@@ -6858,9 +8001,12 @@ export function App() {
     setMenuArrastado(null);
   }
 
+  if(!telaAtualPermitida&&moduloAberto)return <div className="logisticaAcessoRestrito" role="status"><p>{menusVisiveis.length?'Abrindo uma rotina permitida…':'Nenhuma rotina está liberada para este usuário nesta visualização.'}</p><button onClick={sair}>Sair</button></div>;
+
   return (
-    <div className={menuRecolhido ? 'appShell compacta' : 'appShell'}>
-      <aside>
+    <div className={(menuRecolhido ? 'appShell compacta' : 'appShell')+(moduloAtual==='logistica'?' appLogistica':'')+(moduloAtual==='logistica'&&mobileLogistica?(menuMobileAberto?' mobileMenuAberto':' mobileMenuFechado'):'')}>
+      {moduloAtual==='logistica'&&mobileLogistica&&<><button type="button" className="logisticaAbrirMenu" aria-label={menuMobileAberto?'Fechar menu':'Abrir menu'} aria-expanded={menuMobileAberto} aria-controls="menu-lateral-hub" onClick={()=>MA(!menuMobileAberto)}>{menuMobileAberto?'✕':'☰'}</button>{menuMobileAberto&&<button type="button" className="logisticaFundoMenu" aria-label="Fechar navegação" onClick={()=>MA(false)}/>}</>}
+      <aside id="menu-lateral-hub" aria-label="Navegação principal">
         <div className="marca">
           <img src="/brand/logo-s-novo.jpg" alt="Control S" />
           <div>
@@ -6869,30 +8015,71 @@ export function App() {
           </div>
         </div>
         <nav>
-          {menusVisiveis.map((item: any) => {
-            const Icone = item.icone;
+          {(() => {
+            const renderMenu = (item: any) => {
+              const Icone = item.icone;
+              return (
+                <a
+                  className={tela === item.id ? 'menuLink active' : 'menuLink'}
+                  href={rotasPorTela[item.id as TelaAtual] ?? '/Dashboard'}
+                  aria-current={tela === item.id ? 'page' : undefined}
+                  draggable={!mobileLogistica}
+                  key={item.id}
+                  onClick={(evento) => {
+                    if (evento.defaultPrevented || evento.button !== 0 || evento.ctrlKey || evento.metaKey || evento.shiftKey || evento.altKey) return;
+                    evento.preventDefault();
+                    setTela(item.id); navegarParaTela(item.id); setModuloAberto(true); MA(false);
+                  }}
+                  onDragStart={() => setMenuArrastado(item.id)}
+                  onDragOver={(evento) => evento.preventDefault()}
+                  onDrop={() => reordenarMenu(item.id)}
+                  title={item.nome + " · Botão direito para abrir em outra guia. Arraste para reorganizar."}
+                >
+                  <Icone size={17} />
+                  {item.nome}
+                </a>
+              );
+            };
+
+
+
+            const menusSemGrupo = menusVisiveis.filter((item: any) => !item.grupo);
+            const gruposConhecidos = [
+              { nome: 'WorkFlow', icone: LayoutDashboard },
+              { nome: 'Carga', icone: Truck },
+              { nome: 'Estoque', icone: Boxes },
+              { nome: 'Cadastros Auxiliares', icone: Boxes },
+              { nome: 'Financeiro', icone: WalletCards },
+              { nome: 'E-commerce', icone: Boxes },
+              { nome: 'Configurações', icone: Settings }
+            ];
             return (
-              <button
-                className={tela === item.id ? 'active' : ''}
-                draggable
-                key={item.id}
-                onClick={() => { setTela(item.id); navegarParaTela(item.id); setModuloAberto(true); }}
-                onDragStart={() => setMenuArrastado(item.id)}
-                onDragOver={(evento) => evento.preventDefault()}
-                onDrop={() => reordenarMenu(item.id)}
-                title="Arraste para reorganizar"
-              >
-                <Icone size={17} />
-                {item.nome}
-              </button>
+              <>
+                {menusSemGrupo.map(renderMenu)}
+                {[...gruposConhecidos.map(g=>g.nome).filter(nome=>menusVisiveis.some((item:any)=>item.grupo===nome)), ...new Set(menusVisiveis.map((item:any)=>item.grupo).filter((nome:any)=>nome&&!gruposConhecidos.some(g=>g.nome===nome)))].map((nome:any) => {
+                  const grupo = gruposConhecidos.find(g=>g.nome===nome) ?? {nome,icone:Boxes};
+                  const itens = menusVisiveis.filter((item: any) => item.grupo === grupo.nome);
+                  if (!itens.length) return null;
+                  const GrupoIcone = grupo.icone;
+                  return (
+                    <details className="menuGrupoModulo" key={moduloAtual+":"+grupo.nome}>
+                      <summary><GrupoIcone size={17} />{grupo.nome}</summary>
+                      <div>{itens.map(renderMenu)}</div>
+                    </details>
+                  );
+                })}
+              </>
             );
-          })}
+          })()}
         </nav>
-        <button className="collapse" onClick={alternarMenuRecolhido}>
-          {menuRecolhido ? '⬺' : '⬹ Recolher menu'}
+        {moduloAtual==='logistica'&&mobileLogistica&&<button type="button" className="logisticaConfigMenuMovel" title="Escolher menus do celular" onClick={()=>{RM(menusMobile.map(m=>m.id));ErroMM('');EM(true);}}><SlidersHorizontal size={16}/><span>Menus no celular</span></button>}
+        {moduloAtual==='logistica'&&mobileLogistica&&<div className="logisticaAcoesMenuMobile"><button type="button" onClick={()=>{MA(false);setModuloAberto(false);window.history.pushState(null,'','/');}}>Módulos</button><button type="button" onClick={sair}><LogOut size={16}/>Sair</button></div>}
+        <button className="collapse" onClick={()=>{if(moduloAtual==='logistica'&&mobileLogistica)MA(false);else alternarMenuRecolhido();}}>
+          {moduloAtual==='logistica'&&mobileLogistica?'Fechar menu':menuRecolhido ? '⬺' : '⬹ Recolher menu'}
         </button>
       </aside>
-      <main>
+      {editarMenusMobile&&moduloAtual==='logistica'&&<ModalWms titulo="Menus da Logística no celular" fechar={()=>EM(false)}><p>Escolha as rotinas que aparecerão no celular ou coletor. Sua seleção respeita as permissões de acesso.</p><div className="logisticaSelecaoMenus">{menusDesktop.map(m=><label key={m.id}><input type="checkbox" checked={rascunhoMobile.includes(m.id)} onChange={e=>RM(e.target.checked?[...rascunhoMobile,m.id]:rascunhoMobile.filter(id=>id!==m.id))}/><span>{m.nome}</span><small>{(m as any).grupo}</small></label>)}</div>{erroMenusMobile&&<p role="alert">{erroMenusMobile}</p>}<footer className="wmsActions"><button type="button" className="ghost" onClick={()=>RM(menusDesktop.map(m=>m.id))}>Selecionar todos</button><button type="button" className="ghost" onClick={()=>RM(menusDesktop.filter(m=>(m as any).grupo==='Estoque').map(m=>m.id))}>Somente Estoque</button><button type="button" disabled={salvandoMenusMobile||!rascunhoMobile.length} onClick={async()=>{SalvarMM(true);try{await salvarPreferenciasInterface({logistica_menus_mobile:rascunhoMobile});setPreferenciasInterface(p=>({...p,logistica_menus_mobile:rascunhoMobile}));EM(false);MA(false);}catch(e){ErroMM((e as Error).message);}finally{SalvarMM(false);}}}>{salvandoMenusMobile?'Salvando…':'Salvar menus'}</button></footer></ModalWms>}
+      <main className={moduloAtual === 'logistica' ? 'mainLogistica' : undefined}>
         <header className="topbar">
           <div className="topbarTitulo">
             <LogoModuloTopo moduloAtual={moduloAtual} />
@@ -6915,7 +8102,7 @@ export function App() {
               <strong>{empresaAtiva?.nome_exibido ?? empresaAtiva?.razao_social ?? ''}</strong>
             </div>
           </div>
-          <FonteDaTela tela={tela} usuario={usuario} />
+          {!(moduloAtual==='logistica'&&mobileLogistica)&&<FonteDaTela tela={tela} usuario={usuario} />}
           <button className="ghost" onClick={sair}>
             <LogOut size={15} />
             Sair
@@ -6923,6 +8110,7 @@ export function App() {
           <button className="ghost" onClick={() => { setModuloAberto(false); window.history.pushState(null, '', '/'); }}>Módulos</button>
         </header>
         {String(tela).startsWith('frota') && <ModuloFrota tela={tela as TelaFrota} />}
+        {String(tela).startsWith('logistica') && <ModuloLogistica tela={tela as TelaLogistica} usuario={usuario} empresaAtiva={empresaAtiva} renderDetalheCotacao={id=><DetalheCotacaoExpedicao key={id} id={id} usuario={usuario}/>} />}
         {tela === 'pimDashboard' && <DashboardPim />}
         {tela === 'pimProdutos' && <ProdutosPim />}
         {tela === 'pimConjuntos' && <ProdutosPim modo="conjuntos" />}
@@ -6931,23 +8119,29 @@ export function App() {
         {tela === 'pimAtributos' && <AtributosPim />}
         {tela === 'pimCanais' && <AtributosPim modo="canais" />}
         {tela === 'pimConcorrentesDePara' && <ConcorrentesDeParaPim />}
-        {tela === 'pimConcorrentes' && <ComparacaoConcorrentesPim />}
+        {tela === 'pimConcorrentes' && <ComparacaoConcorrentesPim usuario={usuario} />}
         {tela === 'pimImportacao' && <ImportacaoPim />}
 
         {tela === 'pimSqlConexoes' && <ConexoesSqlServerPim />}
         {tela === 'pimSqlCargas' && <CargaSqlServerPim />}
         {tela === 'pimAssets' && <PainelPimGenerico tela={tela} titulo="Imagens e Documentos" subtitulo="Biblioteca de imagens, manuais, fichas técnicas, vídeos e URLs." />}
         {tela === 'pimWorkflows' && <PainelPimGenerico tela={tela} titulo="Workflows" subtitulo="Fluxos de revisão, aprovação, publicação e arquivamento." />}
-        {tela === 'pimAprovacoes' && <PainelPimGenerico tela={tela} titulo="Aprovações" subtitulo="Pendências de aprovação, comparação e histórico de decisão." />}
-        {tela === 'pimIa' && <ComparacaoConcorrentesPim />}
+        {tela === 'pimAprovacoes' && <AprovacaoCadastro usuario={usuario} />}
+        {tela === 'pimIa' && <ComparacaoConcorrentesPim usuario={usuario} />}
         {tela === 'pimAuditoria' && <PainelPimGenerico tela={tela} titulo="Auditoria" subtitulo="Trilha de alterações relevantes do Cadastro de Produto Central." />}
                 {tela === 'pimConfiguracoes' && <ConfiguracoesPim />}
 
+        {tela === 'biWorkflow' && usuarioPodeBi(usuario,['BI_WORKFLOW_CONSULTAR']) && <ModuloLogistica tela={'logisticaExpedicao'} usuario={usuario} empresaAtiva={empresaAtiva} renderDetalheCotacao={id=><DetalheCotacaoExpedicao key={id} id={id} usuario={usuario}/>} />}
         {tela === 'biDashboards' && (usuarioPodeBi(usuario, ['VISUALIZAR_BUSINESS_INTELLIGENCE']) ? <BusinessIntelligenceDashboards usuario={usuario} empresaAtiva={empresaAtiva} /> : <BiSemPermissao descricao="Você não possui permissão para visualizar dashboards de Business Intelligence." />)}
         {tela === 'biFontesDados' && (usuarioPodeBi(usuario, ['BI_CONFIGURAR_FONTES_DADOS']) ? <BiFontesDados /> : <BiSemPermissao descricao="Você não possui permissão para configurar fontes de dados." />)}
         {tela === 'biConsultas' && (usuarioPodeBi(usuario, ['BI_CONFIGURAR_CONSULTAS']) ? <BiConsultasEditor /> : <BiSemPermissao descricao="Você não possui permissão para configurar consultas SQL." />)}
-        {tela === 'biTemplates' && (usuarioPodeBi(usuario, ['VISUALIZAR_BUSINESS_INTELLIGENCE']) ? <BiTemplates /> : <BiSemPermissao descricao="Você não possui permissão para visualizar templates." />)}
+        {tela === 'biTemplates' && (usuarioPodeBi(usuario, permissoesMenuBi.biTemplates) ? <BiTemplates /> : <BiSemPermissao descricao="Você não possui permissão para visualizar templates." />)}
+        {tela === 'biAmazonConfig' && (usuario.superadmin || usuario.permissoes?.includes('BI_CONFIGURAR_AMAZON') ? <ConfiguracaoAmazon /> : <BiSemPermissao descricao="Sem acesso à configuração Amazon." />)}
+        {tela === 'biAmazon' && (usuario.superadmin || usuario.permissoes?.includes('BI_VISUALIZAR_AMAZON') ? <DashboardMarketplace /> : <BiSemPermissao descricao="Sem acesso ao monitor Marketplace." />)}
         {tela === 'biLogs' && (usuarioPodeBi(usuario, ['BI_VISUALIZAR_LOGS']) ? <BiLogsExecucao /> : <BiSemPermissao descricao="Você não possui permissão para visualizar logs do Business Intelligence." />)}
+        {tela === 'biDepartamento' && (usuarioPodeBi(usuario, permissoesMenuBi.biDepartamento) ? <BiDepartamentosAuxiliares /> : <BiSemPermissao descricao="Você não possui permissão para visualizar departamentos no BI." />)}
+        {tela === 'biMotoristaPessoa' && (usuarioPodeBi(usuario, permissoesMenuBi.biMotoristaPessoa) ? <BiMotoristasPessoas /> : <BiSemPermissao descricao="Você não possui permissão para visualizar motoristas/pessoas no BI." />)}
+        {tela === 'biContasReceber' && (usuarioPodeBi(usuario, ['BI_VISUALIZAR_CONTAS_RECEBER', 'VISUALIZAR_BUSINESS_INTELLIGENCE']) ? <BiContasReceberFinanceiro /> : <BiSemPermissao descricao="Você não possui permissão para visualizar contas a receber no BI." />)}
         {tela === 'dashboard' && <Dashboard />}
         {tela === 'cotacoes' && <CotacoesOperacional usuario={usuario} cotacaoInicialId={cotacaoParaAbrir} aoCotacaoInicialAberta={() => setCotacaoParaAbrir(null)} />}
         {tela === 'envioMassa' && <EnvioMassaCotacoes />}
@@ -6979,18 +8173,22 @@ export function App() {
             ]}
           />
         )}
-        {tela === 'usuarios' && (
+        {(tela === 'usuarios' || tela === 'biUsuarios' || tela === 'pimUsuarios') && (
           <TabelaOperacional
             titulo="Usuários"
+            filtrosUsuarios
+            formularioModal
+            locaisBalanco
             subtitulo="Usuários vinculados a perfis/setores, empresas e permissões complementares."
             carregar={listarUsuarios}
-            colunas={['nome', 'email', 'perfil_nome', 'administrador', 'superadmin', 'ativo']}
+            colunas={['nome', 'email', 'perfil_nome', 'codigo_usuario_decis', 'ativo']}
             salvar={salvarUsuario}
             excluir={excluirUsuario}
             camposFormulario={[
               { nome: 'nome', rotulo: 'Nome' },
               { nome: 'email', rotulo: 'E-mail' },
               { nome: 'senha', rotulo: 'Senha inicial' },
+              { nome: 'codigo_usuario_decis', rotulo: 'Usuário no Decis (matrícula)', tipo: 'select', opcoes: usuariosDecisCadastro, valorOpcao: 'codigo', textoOpcao: 'rotulo', dica: erroUsuariosDecis||'Selecione o usuário da SGUSUARIO. A matrícula será utilizada nas inclusões e alterações no Decis.' },
               { nome: 'perfil_id', rotulo: 'Perfil/Setor', tipo: 'select', opcoes: perfisCadastro, valorOpcao: 'id', textoOpcao: 'nome' },
               { nome: 'configuracao_email_padrao_id', rotulo: 'Configuração e-mail padrão', tipo: 'select', opcoes: emailConfiguracoesCadastro, valorOpcao: 'id', textoOpcao: 'descricao' },
               { nome: 'administrador', rotulo: 'Administrador', tipo: 'checkbox' },
@@ -6999,7 +8197,7 @@ export function App() {
             ]}
           />
         )}
-        {tela === 'perfis' && (
+        {(tela === 'perfis' || tela === 'biPerfis' || tela === 'pimPerfis') && (
           <TabelaOperacional
             titulo="Perfis e Direitos"
             subtitulo="Perfis baseados em setores com permissoes por modulo, tela, botao, acao e etapa."
@@ -7016,7 +8214,7 @@ export function App() {
             ]}
           />
         )}
-        {tela === 'direitos' && <MatrizPermissoes />}
+        {(tela === 'direitos' || tela === 'biDireitos' || tela === 'pimDireitos') && <MatrizPermissoes key={tela} moduloInicial={tela === 'pimDireitos' ? 'CADASTRO_PRODUTO_CENTRAL' : 'BUSINESS_INTELLIGENCE'} />}
         {tela === 'transportadoras' && <TransportadorasOperacional />}
         {tela === 'etapas' && (
           <TabelaOperacional
@@ -7055,7 +8253,3 @@ export function App() {
     </div>
   );
 }
-
-
-
-

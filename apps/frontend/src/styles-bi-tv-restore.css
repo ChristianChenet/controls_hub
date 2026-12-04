@@ -14,6 +14,7 @@ body:has(.biModoTv) {
 }
 
 .biModoTv {
+  --bi-altura-indicador-tv: 156px;
   background: #eeeeef !important;
   color: #23272b !important;
   display: grid !important;
@@ -170,7 +171,7 @@ body:has(.biModoTv) {
 .biModoTv .biWidgetKPI {
   background: var(--bi-cor) !important;
   color: #ffffff !important;
-  height: 156px !important;
+  height: var(--bi-altura-indicador-tv) !important;
 }
 
 .biModoTv .biWidgetKPI .biWidgetConteudo {
@@ -570,6 +571,7 @@ body:has(.biModoTv) {
 
 @media (max-width: 1500px), (max-height: 780px) {
   .biModoTv {
+    --bi-altura-indicador-tv: 128px;
     gap: 6px !important;
     grid-template-rows: 54px 128px 1fr 10px !important;
     height: calc(100vh / .88) !important;
@@ -610,7 +612,7 @@ body:has(.biModoTv) {
   }
 
   .biModoTv .biWidgetKPI {
-    height: 128px !important;
+    height: var(--bi-altura-indicador-tv) !important;
   }
 
   .biModoTv .biWidgetKPI .biWidgetConteudo {

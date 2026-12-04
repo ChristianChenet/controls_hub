@@ -1,0 +1,18 @@
+.balancoPagina.apontamentoWizard .apCabecalho { margin-bottom: 1rem; }
+.balancoPagina .balancoSecaoTitulo { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; margin-bottom: .7rem; }
+.balancoPagina .balancoSecaoTitulo h2 { margin: 0; }
+.balancoPagina .balancoLinkAcao { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; margin-top: 1rem; }
+.balancoPagina .balancoSemContagem { text-align: center; padding: 1.4rem 1rem; border-radius: .8rem; background: #f2f7fb; }
+.balancoPagina .balancoSemContagem p { margin: .35rem 0; }
+.balancoPagina .balancoInfoLocal { border-inline-start: 4px solid #168266; padding-inline-start: 1rem; }
+.rfidInventario .rfidCabecalho { background: linear-gradient(125deg,#102e47,#1c5266); color: white; border: 0; border-radius: 14px; }
+.rfidInventario .rfidCabecalho p { color: #d3e4ec; }
+.rfidInventario .rfidTotais > div { border-radius: 12px; border-color: #d7e4e9; }
+.rfidInventario .rfidAcoes { margin-block: .8rem; }
+.rfidInventario .rfidAcoes button { min-height: 44px; }
+@media (max-width: 600px) {
+ .balancoPagina .balancoLinkAcao > button, .rfidInventario .rfidAcoes > button { width: 100%; }
+ .balancoPagina .apCabecalho > svg { display: none; }
+ .rfidInventario .rfidTotais { grid-template-columns: repeat(3,minmax(0,1fr)); gap: .35rem; }
+ .rfidInventario .rfidTotais > div { min-width: 0; padding: .55rem .35rem; }
+}

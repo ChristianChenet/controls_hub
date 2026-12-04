@@ -1,6 +1,8 @@
-﻿import { Activity, ArrowLeft, BarChart3, Copy, Database, Download, Eye, FileCode2, Filter, Info, LayoutDashboard, Maximize2, Monitor, PanelsTopLeft, Plus, RefreshCw, Save, Settings, Sparkles, Table2, Trash2, Upload, UserCheck, X } from 'lucide-react';
-import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
-import type { CSSProperties } from 'react';
+import { Activity, ArrowLeft, BarChart3, Copy, Database, Download, Eye, FileCode2, Filter, Info, LayoutDashboard, Maximize2, Monitor, PanelsTopLeft, Plus, RefreshCw, Save, Settings, Sparkles, Table2, Trash2, Upload, UserCheck, X } from 'lucide-react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
+import { Layers, ShieldCheck, Users, WalletCards } from 'lucide-react';
 import {
   duplicarDashboardBi,
   EmpresaUsuario,
@@ -29,21 +31,53 @@ import {
   testarConsultaBi,
   UsuarioLogado
 } from '../../servicos/api';
+import {
+  atualizarEmailNotificacaoVendedorBi,
+  excluirDepartamentoBi,
+  excluirMotoristaBi,
+  gerarUsuarioMotoristaPessoaBi,
+  listarDepartamentosBi,
+  listarFinanceiroReceberBi,
+  listarOpcoesFiltrosFinanceiroReceberBi,
+  listarMotoristasBi,
+  listarUsuariosVinculoBi,
+  listarVendedoresReceberSemEmailBi,
+  salvarDepartamentoBi,
+  salvarMotoristaBi
+} from '../../servicos/api';
 
 export const menusBusinessIntelligence = [
+  { id: 'biWorkflow', nome: 'Workflow - Expedição', icone: PanelsTopLeft, grupo: 'WorkFlow' },
   { id: 'biDashboards', nome: 'Dashboards', icone: LayoutDashboard },
   { id: 'biFontesDados', nome: 'Fontes de Dados', icone: Database },
   { id: 'biConsultas', nome: 'Consultas SQL', icone: FileCode2 },
   { id: 'biTemplates', nome: 'Templates', icone: PanelsTopLeft },
-  { id: 'biLogs', nome: 'Logs', icone: Activity }
+  { id: 'biLogs', nome: 'Logs', icone: Activity },
+  { id: 'biDepartamento', nome: 'Departamento', icone: Layers, grupo: 'Cadastros Auxiliares' },
+  { id: 'biMotoristaPessoa', nome: 'Motorista / Pessoa', icone: Users, grupo: 'Cadastros Auxiliares' },
+  { id: 'biContasReceber', nome: 'Contas a Receber', icone: WalletCards, grupo: 'Financeiro' },
+  { id: 'biAmazon', nome: 'Marketplace', icone: Activity, grupo: 'E-commerce' },
+  { id: 'biAmazonConfig', nome: 'Integração Amazon', icone: Settings, grupo: 'Configurações' },
+  { id: 'biUsuarios', nome: 'Usuários', icone: Users, grupo: 'Configurações' },
+  { id: 'biPerfis', nome: 'Perfis e Direitos', icone: ShieldCheck, grupo: 'Configurações' },
+  { id: 'biDireitos', nome: 'Permissões', icone: ShieldCheck, grupo: 'Configurações' }
 ];
 
 export const permissoesMenuBi: Record<string, string[]> = {
+  biWorkflow: ['BI_WORKFLOW_CONSULTAR'],
   biDashboards: ['VISUALIZAR_BUSINESS_INTELLIGENCE'],
   biFontesDados: ['BI_CONFIGURAR_FONTES_DADOS'],
   biConsultas: ['BI_CONFIGURAR_CONSULTAS'],
-  biTemplates: ['VISUALIZAR_BUSINESS_INTELLIGENCE'],
-  biLogs: ['BI_VISUALIZAR_LOGS']
+  biTemplates: ['BI_CRIAR_DASHBOARDS', 'BI_EDITAR_DASHBOARDS'],
+  biLogs: ['BI_VISUALIZAR_LOGS'],
+  biDepartamento: ['BI_EDITAR_DASHBOARDS', 'BI_CONFIGURAR_CONSULTAS'],
+  biMotoristaPessoa: ['BI_EDITAR_DASHBOARDS', 'BI_CONFIGURAR_CONSULTAS'],
+  biContasReceber: ['BI_VISUALIZAR_CONTAS_RECEBER', 'VISUALIZAR_BUSINESS_INTELLIGENCE'],
+  biAmazon: ['BI_VISUALIZAR_AMAZON'],
+  biAmazonConfig: ['BI_CONFIGURAR_AMAZON'],
+  biUsuarios: ['ADMINISTRAR_USUARIOS'],
+  biPerfis: ['ADMINISTRAR_PERFIS'],
+  biDireitos: ['ADMINISTRAR_PERFIS']
 };
 
 export function usuarioPodeBi(usuario: UsuarioLogado, codigos: string[]) {
@@ -61,9 +95,22 @@ function formatarValorBi(valor: unknown, monetario = false) {
   if (Number.isFinite(numero)) {
     return monetario
       ? numero.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-      : numero.toLocaleString('pt-BR');
+      : numero.toLocaleString('pt-BR', { maximumFractionDigits: Number.isInteger(numero) ? 0 : 2 });
   }
   return String(valor ?? '-');
+}
+
+function formatarDataHoraBi(valor: unknown) {
+  if (!valor) return '-';
+  const data = new Date(String(valor));
+  if (Number.isNaN(data.getTime())) return String(valor);
+  return data.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
 }
 
 function colunaPedidoBi(coluna: string) {
@@ -100,7 +147,9 @@ function rotuloCampoBi(campo: string) {
     quantidade_vendas_ultimos_90_dias: 'Vendas últimos 90 dias',
     quantidade_vendida_ultimos_90_dias: 'Quantidade vendida 90 dias',
     numeros_serie: 'Números de série',
-    quantidade_numeros_serie: 'Qtd. números de série'
+    quantidade_numeros_serie: 'Qtd. números de série',
+    vendedor1_id: 'Código vendedor 1 Decis',
+    vendedor2_id: 'Código vendedor 2 Decis'
   };
   return rotulos[chave] ?? campo.replace(/_/g, ' ');
 }
@@ -140,6 +189,13 @@ function formatarCampoGraficoBi(coluna: string, valor: unknown, contexto = '') {
 }
 
 function formatarCelulaBi(coluna: string, valor: unknown) {
+  const chave = normalizarChaveBi(coluna);
+  if (chave.startsWith('data_') || chave.includes('_data_') || chave.endsWith('_emissao') || chave.endsWith('_vencimento') || chave.endsWith('_pagamento')) {
+    if (!valor) return '-';
+    const data = new Date(String(valor));
+    if (Number.isNaN(data.getTime())) return String(valor);
+    return data.toLocaleDateString('pt-BR');
+  }
   if (colunaPedidoBi(coluna)) {
     const numero = Number(valor);
     return Number.isFinite(numero) ? String(Math.trunc(numero)) : String(valor ?? '-');
@@ -194,6 +250,16 @@ function BiTabelaSimples({ linhas, colunas, acoes }: { linhas: RegistroGenerico[
 function BiCampo({ rotulo, children }: { rotulo: string; children: JSX.Element }) {
   return <label className="biCampo"><span>{rotulo}</span>{children}</label>;
 }
+
+type FiltroFinanceiroSalvo = {
+  id: string;
+  nome: string;
+  filtros: RegistroGenerico;
+  salvoEm: string;
+};
+
+const CHAVE_FILTROS_FINANCEIRO_RECEBER_BI = 'controlSHubBiFinanceiroReceberFiltrosSalvos';
+const TAMANHO_LOTE_FINANCEIRO_RECEBER = 500;
 
 function BiGraficoLinhas({ registros, cor }: { registros: RegistroGenerico[]; cor: string }) {
   const colunas = Array.from(new Set(registros.flatMap((registro) => Object.keys(registro))));
@@ -913,11 +979,40 @@ function larguraColunaTabelaTvBi(coluna: string, registros: RegistroGenerico[]) 
   if (['dias', 'qtd', 'quantidade', 'falt', 'fat_entr'].includes(chave)) return '4.8ch';
   if (chave.includes('valor') || chave.includes('total')) return '12.5ch';
   if (chave.includes('data') || chave.includes('dt')) return '10.5ch';
-  if (['sit', 'status', 'situacao'].includes(chave)) return 'minmax(6ch, .55fr)';
-  if (chave.includes('cliente')) return 'minmax(6ch, .8fr)';
-  if (chave.includes('transportadora') || chave === 'transp') return 'minmax(6ch, .78fr)';
-  if (chave.includes('vendedor')) return 'minmax(6ch, .65fr)';
-  return 'minmax(4.5ch, .75fr)';
+  const maiorConteudo = Math.max(
+    rotuloCampoBi(coluna).length,
+    ...registros.slice(0, 40).map((registro) => String(formatarCelulaBi(coluna, registro[coluna])).length)
+  );
+  if (chave.includes('dados_adicionais')) return `minmax(${Math.min(46, Math.max(16, maiorConteudo + 1))}ch, 1.25fr)`;
+  if (chave.includes('descricao') || chave.includes('observacao')) return `minmax(${Math.min(38, Math.max(14, maiorConteudo + 1))}ch, 1fr)`;
+  if (chave.includes('cliente') || chave.includes('fornecedor')) return `${Math.min(28, Math.max(9, maiorConteudo + 1))}ch`;
+  if (chave.includes('transportadora') || chave === 'transp' || chave.includes('vendedor')) return `${Math.min(25, Math.max(9, maiorConteudo + 1))}ch`;
+  if (['sit', 'status', 'situacao'].includes(chave)) return `${Math.min(22, Math.max(8, maiorConteudo + 1))}ch`;
+  return `${Math.min(20, Math.max(6, maiorConteudo + 1))}ch`;
+}
+
+function larguraColunaTabelaBi(coluna: string, registros: RegistroGenerico[]) {
+  const chave = normalizarChaveBi(coluna);
+  if (chave.includes('descricao') || chave.includes('observacao') || chave.includes('dados_adicionais')) return 340;
+  if (colunaValorBi(coluna)) return 132;
+  if (chave.includes('data') || chave.includes('emissao') || chave.includes('vencimento') || chave.includes('pagamento')) return 118;
+  const maiorConteudo = Math.max(
+    rotuloCampoBi(coluna).length,
+    ...registros.slice(0, 40).map((registro) => String(formatarCelulaBi(coluna, registro[coluna])).length)
+  );
+  return Math.min(280, Math.max(82, maiorConteudo * 7 + 28));
+}
+
+function opcoesFiltroBi(valor: unknown) {
+  if (!Array.isArray(valor)) return [];
+  return valor.map((opcao) => {
+    if (opcao && typeof opcao === 'object') {
+      const registro = opcao as RegistroGenerico;
+      const valorOpcao = registro.valor ?? registro.value ?? registro.id ?? registro.codigo ?? registro.nome ?? registro.label;
+      return { valor: String(valorOpcao ?? ''), label: String(registro.label ?? registro.nome ?? valorOpcao ?? '') };
+    }
+    return { valor: String(opcao ?? ''), label: String(opcao ?? '') };
+  }).filter((opcao) => opcao.valor !== '');
 }
 
 function mapaLargurasColunasBi(valor: unknown) {
@@ -1013,6 +1108,13 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
   const [detalheAberto, setDetalheAberto] = useState(false);
   const [limiteLinhasTv, setLimiteLinhasTv] = useState(() => calcularLimiteLinhasTv());
   const [limiteMetricasKpiTv, setLimiteMetricasKpiTv] = useState(() => calcularLimiteMetricasKpiTv());
+  const [largurasInterativas, setLargurasInterativas] = useState<Record<string, number>>(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem(`bi-larguras-widget-${String(widget.id)}`) ?? '{}') as Record<string, number>;
+    } catch {
+      return {};
+    }
+  });
 
   async function carregarWidget() {
     if (!widget.consulta_id) {
@@ -1055,18 +1157,23 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
   useEffect(() => {
     if (!detalheAberto) return;
     const fecharComEsc = (evento: KeyboardEvent) => {
-      if (evento.key === 'Escape') setDetalheAberto(false);
+      if (evento.key === 'Escape') fecharDetalheWidget();
     };
     window.addEventListener('keydown', fecharComEsc);
-    return () => window.removeEventListener('keydown', fecharComEsc);
+    return () => {
+      window.removeEventListener('keydown', fecharComEsc);
+    };
   }, [detalheAberto]);
 
-  const registros = ((dados?.registros ?? dados?.dados ?? []) as RegistroGenerico[]).map(normalizarLinhaBi);
-  const registrosCompletos = ((dados?.registros_completos ?? dados?.dados_completos ?? dados?.registros ?? dados?.dados ?? []) as RegistroGenerico[]).map(normalizarLinhaBi);
+  useEffect(() => {
+    window.localStorage.setItem(`bi-larguras-widget-${String(widget.id)}`, JSON.stringify(largurasInterativas));
+  }, [largurasInterativas, widget.id]);
+
+  const registros = useMemo(() => ((dados?.registros ?? dados?.dados ?? []) as RegistroGenerico[]).map(normalizarLinhaBi), [dados]);
+  const registrosCompletos = useMemo(() => ((dados?.registros_completos ?? dados?.dados_completos ?? dados?.registros ?? dados?.dados ?? []) as RegistroGenerico[]).map(normalizarLinhaBi), [dados]);
   const primeiro = registros[0] ?? {};
   const tipo = String(widget.tipo_widget ?? 'KPI').toUpperCase();
   const tipoLinha = ['LINHAS', 'GRAFICO_LINHAS', 'AREA'].includes(tipo);
-  const tipoGraficoTv = ['LINHAS', 'GRAFICO_LINHAS', 'AREA', 'BARRAS'].includes(tipo);
   const colunasConfiguradas = Array.isArray(widget.colunas_visiveis_json)
     ? widget.colunas_visiveis_json.map((coluna) => normalizarChaveBi(String(coluna))).filter(Boolean)
     : String(widget.colunas_visiveis_json ?? '').split(',').map((coluna) => normalizarChaveBi(coluna)).filter(Boolean);
@@ -1074,16 +1181,20 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
   const registrosDetalhe = Array.isArray(primeiroCompleto.detalhes_json) ? primeiroCompleto.detalhes_json as RegistroGenerico[] : registrosCompletos;
   const colunasBase = Array.from(new Set(registros.flatMap((registro) => Object.keys(registro).filter((coluna) => coluna !== 'detalhes_json'))));
   const colunas = (colunasConfiguradas.length ? colunasConfiguradas : colunasBase).slice(0, 10);
-  const colunasDetalhe = Array.from(new Set(registrosDetalhe.flatMap((registro) => Object.keys(registro).filter((coluna) => coluna !== 'detalhes_json')))).slice(0, 14);
-  const colunasValorDetalhe = colunasDetalhe.filter(colunaValorBi);
-  const totaisDetalhe = colunasValorDetalhe.reduce<Record<string, number>>((acc, coluna) => {
+  const colunasDetalhe = useMemo(() => Array.from(new Set(registrosDetalhe.flatMap((registro) => Object.keys(registro).filter((coluna) => coluna !== 'detalhes_json')))).slice(0, 14), [registrosDetalhe]);
+  const colunasValorDetalhe = useMemo(() => colunasDetalhe.filter(colunaValorBi), [colunasDetalhe]);
+  const largurasDetalhe = useMemo(() => Object.fromEntries(colunasDetalhe.map((coluna) => [coluna, larguraColunaTabelaBi(coluna, registrosDetalhe)])), [colunasDetalhe, registrosDetalhe]);
+  const celulasDetalhe = useMemo(() => registrosDetalhe.map((registro) => Object.fromEntries(colunasDetalhe.map((coluna) => [coluna, formatarCelulaBi(coluna, registro[coluna])]))), [colunasDetalhe, registrosDetalhe]);
+  const totaisDetalhe = useMemo(() => colunasValorDetalhe.reduce<Record<string, number>>((acc, coluna) => {
     acc[coluna] = registrosDetalhe.reduce((total, registro) => {
       const valor = Number(registro[coluna]);
       return total + (Number.isFinite(valor) ? valor : 0);
     }, 0);
     return acc;
-  }, {});
+  }, {}), [colunasValorDetalhe, registrosDetalhe]);
   const corWidget = String(widget.cor_principal ?? '#16a34a');
+  const corFonteWidget = /^#[0-9a-f]{6}$/i.test(String(widget.cor_fonte ?? '')) ? String(widget.cor_fonte) : undefined;
+  const estiloWidget = { '--bi-cor': corWidget, '--bi-cor-fonte': corFonteWidget, borderTopColor: corWidget, gridColumn: `span ${Math.min(15, Math.max(2, Number(widget.largura ?? 3)))}` } as CSSProperties;
   const totalRegistros = Number(dados?.total_registros ?? registros.length);
   const registrosNaoExibidos = Number(dados?.registros_nao_exibidos ?? 0);
   const registrosTabela = modoTv ? registros.slice(0, limiteLinhasTv) : registros;
@@ -1116,9 +1227,52 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
     URL.revokeObjectURL(url);
   }
 
+  function abrirDetalheWidget() {
+    setDetalheAberto(true);
+  }
+
+  function fecharDetalheWidget() {
+    setDetalheAberto(false);
+  }
+
+  function larguraInterativa(contexto: string, coluna: string, larguraAutomatica: number) {
+    return largurasInterativas[`${contexto}:${coluna}`] ?? larguraAutomatica;
+  }
+
+  function iniciarRedimensionamentoWidget(evento: ReactMouseEvent<HTMLSpanElement>, contexto: string, coluna: string, larguraAutomatica: number) {
+    evento.preventDefault();
+    evento.stopPropagation();
+    const inicioX = evento.clientX;
+    const chave = `${contexto}:${coluna}`;
+    const larguraInicial = larguraInterativa(contexto, coluna, larguraAutomatica);
+    const aoMover = (movimento: MouseEvent) => {
+      const largura = Math.max(54, Math.min(560, larguraInicial + movimento.clientX - inicioX));
+      setLargurasInterativas((atuais) => ({ ...atuais, [chave]: largura }));
+    };
+    const aoSoltar = () => {
+      document.removeEventListener('mousemove', aoMover);
+      document.removeEventListener('mouseup', aoSoltar);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    document.addEventListener('mousemove', aoMover);
+    document.addEventListener('mouseup', aoSoltar);
+  }
+
+  function restaurarLarguraWidget(contexto: string, coluna: string) {
+    const chave = `${contexto}:${coluna}`;
+    setLargurasInterativas((atuais) => {
+      const proximas = { ...atuais };
+      delete proximas[chave];
+      return proximas;
+    });
+  }
+
   if (modoTv) {
     return (
-      <article className={`biWidget biWidget${tipo}`} style={{ '--bi-cor': corWidget, borderTopColor: corWidget, gridColumn: `span ${Math.min(15, Math.max(2, Number(widget.largura ?? 3)))}` } as CSSProperties}>
+      <article className={`biWidget biWidget${tipo}${corFonteWidget ? ' biWidgetCorFonte' : ''}`} style={estiloWidget}>
         {widget.exibir_cabecalho !== false && (
           <header>
             <div>
@@ -1128,7 +1282,7 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
             <button className="ghost" type="button" onClick={carregarWidget} title="Atualizar widget agora"><RefreshCw size={15} /></button>
           </header>
         )}
-        <button className="biWidgetDetalheBotao" type="button" onClick={() => setDetalheAberto(true)} title="Ver detalhe do calculo"><Info size={14} /></button>
+        <button className="biWidgetDetalheBotao" type="button" onClick={abrirDetalheWidget} title="Ver detalhe do calculo"><Info size={14} /></button>
         <div className="biWidgetConteudo">
           {carregando && <div className="biSkeleton" />}
           {erro && <div className="biErroWidget">Erro na consulta: {erro}</div>}
@@ -1147,15 +1301,31 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
               <small>{Number(primeiro.comparacao_dia_anterior ?? 0) >= 0 ? '+' : ''}{formatarValorBi(primeiro.comparacao_dia_anterior ?? 0)}% versus dia anterior</small>
             </div>
           )}
-          {!erro && !carregando && tipoGraficoTv && registros.length > 0 && <BiGraficoLinhas registros={registros} cor={corWidget} />}
-          {!erro && !carregando && tipo !== 'KPI' && !tipoGraficoTv && registros.length > 0 && (
+          {!erro && !carregando && tipoLinha && registros.length > 0 && <BiGraficoLinhas registros={registros} cor={corWidget} />}
+          {!erro && !carregando && tipo === 'BARRAS' && registros.length > 0 && <BiGraficoBarras registros={registros} cor={corWidget} titulo={String(widget.titulo ?? '')} />}
+          {!erro && !carregando && ['ROSCA', 'GAUGE'].includes(tipo) && registros.length > 0 && <BiGraficoRosca registros={registros} cor={corWidget} titulo={String(widget.titulo ?? '')} />}
+          {!erro && !carregando && tipo === 'RANKING' && registros.length > 0 && <BiRanking registros={registros} colunas={colunas} cor={corWidget} />}
+          {!erro && !carregando && !['KPI', 'LINHAS', 'GRAFICO_LINHAS', 'AREA', 'BARRAS', 'ROSCA', 'GAUGE', 'RANKING'].includes(tipo) && registros.length > 0 && (
             <div className="biTabelaWidget">
               <div
                 className="biTabelaGradeTv"
-                style={{ gridTemplateColumns: colunas.map((coluna) => larguraColunaWidgetTvBi(widget, coluna, registros)).join(' ') } as CSSProperties}
+                style={{ gridTemplateColumns: colunas.map((coluna) => {
+                  const larguraSalva = largurasInterativas[`tv:${coluna}`];
+                  return larguraSalva ? `${larguraSalva}px` : larguraColunaWidgetTvBi(widget, coluna, registros);
+                }).join(' ') } as CSSProperties}
               >
                 {colunas.map((coluna) => (
-                  <div key={`cab-${coluna}`} className={`biTabelaGradeCabecalho ${classeColunaTabelaBi(coluna)}`}>{coluna.replace(/_/g, ' ')}</div>
+                  <div key={`cab-${coluna}`} className={`biTabelaGradeCabecalho ${classeColunaTabelaBi(coluna)}`}>
+                    <span>{rotuloCampoBi(coluna)}</span>
+                    <span
+                      className="biColunaRedimensionador"
+                      role="separator"
+                      aria-orientation="vertical"
+                      title="Arraste para redimensionar; duplo clique restaura a largura automatica"
+                      onMouseDown={(evento) => iniciarRedimensionamentoWidget(evento, 'tv', coluna, larguraColunaTabelaBi(coluna, registros))}
+                      onDoubleClick={() => restaurarLarguraWidget('tv', coluna)}
+                    />
+                  </div>
                 ))}
                 {registrosTabela.map((registro, indice) => (
                   colunas.map((coluna) => (
@@ -1174,8 +1344,8 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
           <small>Ultima atualizacao: {dados?.atualizado_em ? new Date(String(dados.atualizado_em)).toLocaleString('pt-BR') : 'Aguardando execucao'}</small>
           {dados?.origem_cache && <small>Cache aplicado</small>}
         </footer>
-        {detalheAberto && (
-          <div className="biDetalheOverlay" role="dialog" aria-modal="true" aria-label={`Detalhe de ${String(widget.titulo ?? 'widget')}`}>
+        {detalheAberto && createPortal(
+          <div data-bi-detalhe-widget={String(widget.id)} className="biDetalheOverlay biDetalheWidgetPortal biDetalheTv" role="dialog" aria-modal="true" aria-label={`Detalhe de ${String(widget.titulo ?? 'widget')}`} onClick={(evento) => { if (evento.target === evento.currentTarget) fecharDetalheWidget(); }}>
             <section className="biDetalheModal" onMouseDown={(evento) => evento.stopPropagation()}>
               <header>
                 <div>
@@ -1187,20 +1357,9 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
                   <button type="button" onClick={exportarDetalheExcel} title="Exportar detalhe para Excel" aria-label="Exportar detalhe para Excel"><Download size={18} /></button>
                   <button
                     type="button"
-                    onPointerDown={(evento) => {
-                      evento.preventDefault();
-                      evento.stopPropagation();
-                      setDetalheAberto(false);
-                    }}
-                    onMouseDown={(evento) => {
-                      evento.preventDefault();
-                      evento.stopPropagation();
-                      setDetalheAberto(false);
-                    }}
-                    onClick={(evento) => evento.stopPropagation()}
+                    onClick={fecharDetalheWidget}
                     title="Fechar detalhe"
                     aria-label="Fechar detalhe"
-                    data-bi-fechar-detalhe="true"
                   >
                     <X size={18} />
                   </button>
@@ -1218,12 +1377,16 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
               {!erro && registros.length > 0 && (
                 <div className="biDetalheTabela">
                   <table>
-                    <thead><tr><th className="biIndiceDetalhe">#</th>{colunasDetalhe.map((coluna) => <th key={coluna}>{coluna.replace(/_/g, ' ')}</th>)}</tr></thead>
+                    <thead><tr><th className="biIndiceDetalhe">#</th>{colunasDetalhe.map((coluna) => {
+                      const larguraAutomatica = largurasDetalhe[coluna];
+                      const largura = larguraInterativa('detalhe-tv', coluna, larguraAutomatica);
+                      return <th key={coluna} style={{ minWidth: largura, width: largura }}><span>{rotuloCampoBi(coluna)}</span><span className="biColunaRedimensionador" role="separator" aria-orientation="vertical" title="Arraste para redimensionar; duplo clique restaura a largura automatica" onMouseDown={(evento) => iniciarRedimensionamentoWidget(evento, 'detalhe-tv', coluna, larguraAutomatica)} onDoubleClick={() => restaurarLarguraWidget('detalhe-tv', coluna)} /></th>;
+                    })}</tr></thead>
                     <tbody>
                       {registrosDetalhe.map((registro, indice) => (
                         <tr key={indice}>
                           <td className="biIndiceDetalhe">{indice + 1}</td>
-                          {colunasDetalhe.map((coluna) => <td key={coluna}>{formatarCelulaBi(coluna, registro[coluna])}</td>)}
+                          {colunasDetalhe.map((coluna) => <td key={coluna}>{celulasDetalhe[indice][coluna]}</td>)}
                         </tr>
                       ))}
                     </tbody>
@@ -1244,14 +1407,14 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
               )}
               {!erro && registros.length === 0 && <EstadoBi titulo="Sem registros" descricao="Este widget nao possui registros detalhados para exibir agora." />}
             </section>
-          </div>
+          </div>, document.body
         )}
       </article>
     );
   }
 
   return (
-    <article className={`biWidget biWidget${tipo}`} style={{ '--bi-cor': corWidget, borderTopColor: corWidget, gridColumn: `span ${Math.min(15, Math.max(2, Number(widget.largura ?? 3)))}` } as CSSProperties}>
+    <article className={`biWidget biWidget${tipo}${corFonteWidget ? ' biWidgetCorFonte' : ''}`} style={estiloWidget}>
       {widget.exibir_cabecalho !== false && (
         <header>
           <div>
@@ -1261,7 +1424,7 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
           <button className="ghost" type="button" onClick={carregarWidget} title="Atualizar widget agora"><RefreshCw size={15} /></button>
         </header>
       )}
-      <button className="biWidgetDetalheBotao" type="button" onClick={() => setDetalheAberto(true)} title="Ver detalhe do calculo"><Info size={14} /></button>
+      <button className="biWidgetDetalheBotao" type="button" onClick={abrirDetalheWidget} title="Ver detalhe do calculo"><Info size={14} /></button>
       <div className="biWidgetConteudo">
         {carregamentoInicial && <div className="biSkeleton" />}
         {carregando && dados && <span className="biAtualizandoWidget">Atualizando</span>}
@@ -1282,15 +1445,19 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
             <small>{Number(primeiro.comparacao_dia_anterior ?? 0) >= 0 ? '+' : ''}{formatarValorBi(primeiro.comparacao_dia_anterior ?? 0)}% versus dia anterior</small>
           </div>
         )}
-        {podeExibirConteudo && (modoTv ? tipoGraficoTv : tipoLinha) && registros.length > 0 && <BiGraficoLinhas registros={registros} cor={corWidget} />}
-        {podeExibirConteudo && !modoTv && tipo === 'BARRAS' && registros.length > 0 && <BiGraficoBarras registros={registros} cor={corWidget} titulo={String(widget.titulo ?? '')} />}
-        {podeExibirConteudo && !modoTv && ['ROSCA', 'GAUGE'].includes(tipo) && registros.length > 0 && <BiGraficoRosca registros={registros} cor={corWidget} titulo={String(widget.titulo ?? '')} />}
-        {podeExibirConteudo && !modoTv && tipo === 'RANKING' && registros.length > 0 && <BiRanking registros={registros} colunas={colunas} cor={corWidget} />}
+        {podeExibirConteudo && tipoLinha && registros.length > 0 && <BiGraficoLinhas registros={registros} cor={corWidget} />}
+        {podeExibirConteudo && tipo === 'BARRAS' && registros.length > 0 && <BiGraficoBarras registros={registros} cor={corWidget} titulo={String(widget.titulo ?? '')} />}
+        {podeExibirConteudo && ['ROSCA', 'GAUGE'].includes(tipo) && registros.length > 0 && <BiGraficoRosca registros={registros} cor={corWidget} titulo={String(widget.titulo ?? '')} />}
+        {podeExibirConteudo && tipo === 'RANKING' && registros.length > 0 && <BiRanking registros={registros} colunas={colunas} cor={corWidget} />}
         {podeExibirConteudo && tipo === 'MAPA_CD' && registros.length > 0 && <BiMapaCd registros={registros} />}
         {podeExibirConteudo && !['KPI', 'LINHAS', 'GRAFICO_LINHAS', 'AREA', ...(modoTv ? ['BARRAS'] : ['BARRAS', 'ROSCA', 'GAUGE', 'RANKING']), 'MAPA_CD'].includes(tipo) && registros.length > 0 && (
           <div className="biTabelaWidget">
             <table>
-              <thead><tr>{colunas.map((coluna) => <th key={coluna} className={classeColunaTabelaBi(coluna)}>{modoTv ? coluna.replace(/_/g, ' ') : rotuloCampoBi(coluna)}</th>)}</tr></thead>
+              <thead><tr>{colunas.map((coluna) => {
+                const larguraAutomatica = larguraColunaTabelaBi(coluna, registros);
+                const largura = larguraInterativa('principal', coluna, larguraAutomatica);
+                return <th key={coluna} className={classeColunaTabelaBi(coluna)} style={{ minWidth: largura, width: largura }}><span>{rotuloCampoBi(coluna)}</span><span className="biColunaRedimensionador" role="separator" aria-orientation="vertical" title="Arraste para redimensionar; duplo clique restaura a largura automatica" onMouseDown={(evento) => iniciarRedimensionamentoWidget(evento, 'principal', coluna, larguraAutomatica)} onDoubleClick={() => restaurarLarguraWidget('principal', coluna)} /></th>;
+              })}</tr></thead>
               <tbody>
                 {registrosTabela.map((registro, indice) => (
                   <tr key={indice} className={Number(registro.dias ?? 0) > 2 ? 'biLinhaCritica' : ''}>
@@ -1308,8 +1475,8 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
         <small>Ultima atualizacao: {dados?.atualizado_em ? new Date(String(dados.atualizado_em)).toLocaleString('pt-BR') : 'Aguardando execucao'}</small>
         {dados?.origem_cache && <small>Cache aplicado</small>}
       </footer>
-      {detalheAberto && (
-        <div className="biDetalheOverlay" role="dialog" aria-modal="true" aria-label={`Detalhe de ${String(widget.titulo ?? 'widget')}`}>
+      {detalheAberto && createPortal(
+        <div data-bi-detalhe-widget={String(widget.id)} className="biDetalheOverlay biDetalheWidgetPortal" role="dialog" aria-modal="true" aria-label={`Detalhe de ${String(widget.titulo ?? 'widget')}`} onClick={(evento) => { if (evento.target === evento.currentTarget) fecharDetalheWidget(); }}>
           <section className="biDetalheModal" onMouseDown={(evento) => evento.stopPropagation()}>
             <header>
               <div>
@@ -1321,20 +1488,9 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
                 <button type="button" onClick={exportarDetalheExcel} title="Exportar detalhe para Excel" aria-label="Exportar detalhe para Excel"><Download size={18} /></button>
                 <button
                   type="button"
-                  onPointerDown={(evento) => {
-                    evento.preventDefault();
-                    evento.stopPropagation();
-                    setDetalheAberto(false);
-                  }}
-                  onMouseDown={(evento) => {
-                    evento.preventDefault();
-                    evento.stopPropagation();
-                    setDetalheAberto(false);
-                  }}
-                  onClick={(evento) => evento.stopPropagation()}
+                  onClick={fecharDetalheWidget}
                   title="Fechar detalhe"
                   aria-label="Fechar detalhe"
-                  data-bi-fechar-detalhe="true"
                 >
                   <X size={18} />
                 </button>
@@ -1352,12 +1508,16 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
             {!erro && registros.length > 0 && (
               <div className="biDetalheTabela">
                 <table>
-                  <thead><tr><th className="biIndiceDetalhe">#</th>{colunasDetalhe.map((coluna) => <th key={coluna}>{rotuloCampoBi(coluna)}</th>)}</tr></thead>
+                  <thead><tr><th className="biIndiceDetalhe">#</th>{colunasDetalhe.map((coluna) => {
+                    const larguraAutomatica = largurasDetalhe[coluna];
+                    const largura = larguraInterativa('detalhe', coluna, larguraAutomatica);
+                    return <th key={coluna} style={{ minWidth: largura, width: largura }}><span>{rotuloCampoBi(coluna)}</span><span className="biColunaRedimensionador" role="separator" aria-orientation="vertical" title="Arraste para redimensionar; duplo clique restaura a largura automatica" onMouseDown={(evento) => iniciarRedimensionamentoWidget(evento, 'detalhe', coluna, larguraAutomatica)} onDoubleClick={() => restaurarLarguraWidget('detalhe', coluna)} /></th>;
+                  })}</tr></thead>
                   <tbody>
                     {registrosDetalhe.map((registro, indice) => (
                       <tr key={indice}>
                         <td className="biIndiceDetalhe">{indice + 1}</td>
-                        {colunasDetalhe.map((coluna) => <td key={coluna}>{formatarCelulaBi(coluna, registro[coluna])}</td>)}
+                        {colunasDetalhe.map((coluna) => <td key={coluna}>{celulasDetalhe[indice][coluna]}</td>)}
                       </tr>
                     ))}
                   </tbody>
@@ -1378,18 +1538,17 @@ function BiWidgetContainer({ widget, filtros, modoTv = false }: { widget: Regist
             )}
             {!erro && registros.length === 0 && <EstadoBi titulo="Sem registros" descricao="Este widget nao possui registros detalhados para exibir agora." />}
           </section>
-        </div>
+        </div>, document.body
       )}
     </article>
   );
 }
 
-function BiDashboardVisualizador({ dashboardId, empresaAtiva, usuario, modoTvInicial = false, permitirRetornoTv = false, aoVoltar }: {
+function BiDashboardVisualizador({ dashboardId, empresaAtiva, usuario, modoTvInicial = false, aoVoltar }: {
   dashboardId: number;
   empresaAtiva: EmpresaUsuario | null;
   usuario: UsuarioLogado;
   modoTvInicial?: boolean;
-  permitirRetornoTv?: boolean;
   aoVoltar: () => void;
 }) {
   const [dados, setDados] = useState<{ dashboard: RegistroGenerico; paginas: RegistroGenerico[]; widgets: RegistroGenerico[]; filtros: RegistroGenerico[] } | null>(null);
@@ -1397,11 +1556,11 @@ function BiDashboardVisualizador({ dashboardId, empresaAtiva, usuario, modoTvIni
   const [filtros, setFiltros] = useState<RegistroGenerico>({});
   const [filtrosPainelAberto, setFiltrosPainelAberto] = useState(false);
   const [filtrosRascunho, setFiltrosRascunho] = useState<RegistroGenerico>({});
+  const [buscasFiltros, setBuscasFiltros] = useState<Record<string, string>>({});
   const [buscaRapida, setBuscaRapida] = useState('');
   const [buscaDebounced, setBuscaDebounced] = useState('');
   const [paginaAtual, setPaginaAtual] = useState(0);
   const [modoTv, setModoTv] = useState(modoTvInicial);
-  const [mostrarRetornoTv, setMostrarRetornoTv] = useState(false);
   const [ultimaAtualizacao, setUltimaAtualizacao] = useState<Date | null>(null);
 
   async function carregarDashboard() {
@@ -1470,8 +1629,19 @@ function BiDashboardVisualizador({ dashboardId, empresaAtiva, usuario, modoTvIni
   const paginas = dados.paginas.length ? dados.paginas : [{ id: 0, nome: 'Visao Geral' }];
   const pagina = paginas[paginaAtual] ?? paginas[0];
   const widgets = dados.widgets.filter((widget) => Number(widget.pagina_id ?? pagina.id) === Number(pagina.id));
-  const filtrosExecucao = { ...filtros, busca_rapida: buscaDebounced };
-  const filtrosAtivos = Object.entries(filtros).filter(([, valor]) => valor !== undefined && valor !== null && String(valor).trim() !== '');
+  const filtrosFixos = Object.fromEntries(dados.filtros.filter((filtro) => filtro.bloqueado).map((filtro) => [String(filtro.nome), filtro.valor_fixo ?? []]));
+  const filtrosExecucao: RegistroGenerico = { ...filtros, ...filtrosFixos, busca_rapida: buscaDebounced };
+  const filtrosAtivos = Object.entries({ ...filtros, ...filtrosFixos }).filter(([, valor]) => valor !== undefined && valor !== null && String(valor).trim() !== '');
+  const contextoAcessoVisivel = dados.filtros.filter((filtro) => ['vendedores', 'departamentos'].includes(String(filtro.nome))).map((filtro) => {
+    const nome = String(filtro.nome);
+    const selecionados = filtrosExecucao[nome];
+    const valores = Array.isArray(selecionados) ? selecionados.map(String) : String(selecionados ?? '').split(',').filter(Boolean);
+    if (!valores.length) return '';
+    const opcoes = opcoesFiltroBi(filtro.opcoes_json);
+    const nomes = valores.map((valor) => opcoes.find((opcao) => opcao.valor === valor)?.label ?? valor);
+    return `${nome === 'vendedores' ? 'Vendedor' : 'Departamento'}: ${nomes.join(', ')}`;
+  }).filter(Boolean).join(' · ');
+  const contextoAcesso = dashboard.acesso_dados?.tipo === 'BLOQUEADO' ? String(dashboard.acesso_dados.motivo) : contextoAcessoVisivel;
   const quantidadeFiltrosAtivos = filtrosAtivos.length + (buscaDebounced.trim() ? 1 : 0);
   const nomeEmpresa = String(dashboard.empresa_nome_exibido ?? empresaAtiva?.nome_exibido ?? empresaAtiva?.nome_fantasia ?? 'Monvizo');
   const logoEmpresa = String(dashboard.empresa_logo || empresaAtiva?.caminho_logo || '/brand/logo-s-novo.jpg');
@@ -1481,26 +1651,34 @@ function BiDashboardVisualizador({ dashboardId, empresaAtiva, usuario, modoTvIni
     : undefined;
 
   return (
-    <section className={modoTv ? 'biModoTv biComFundoEmpresa' : 'biDashboardViewer biComFundoEmpresa'} style={estiloDashboard}>
-      {modoTv && permitirRetornoTv && (
-        <div className="biTvRetornoArea" onClick={() => setMostrarRetornoTv(true)} title="Mostrar retorno">
-          {mostrarRetornoTv && <button type="button" onClick={(evento) => { evento.stopPropagation(); aoVoltar(); }}><ArrowLeft size={14} />Voltar</button>}
-        </div>
-      )}
+    <section className={`${modoTv ? 'biModoTv biComFundoEmpresa' : 'biDashboardViewer biComFundoEmpresa'}${contextoAcesso ? ' biComEscopoDados' : ''}`} style={estiloDashboard}>
       <header className="biDashboardHeader biDashboardHeaderLogistico">
         <div className="biEmpresaMarca">
           {dashboard.exibir_logo_empresa !== false && <img src={logoEmpresa} alt={`Logo ${nomeEmpresa}`} />}
           <div>
             <span>{nomeEmpresa}</span>
             <h2>{tituloDashboard}</h2>
+            {contextoAcesso && <small className="biDashboardEscopoAtual" role="status" title={contextoAcesso}><Filter size={12} />{contextoAcesso}{dashboard.acesso_dados?.restrito && ' · Acesso restrito'}</small>}
             <p>{String(dashboard.descricao ?? '')}</p>
           </div>
         </div>
         <div className="biHeaderStatus">
+          {modoTv && <button className="biTvVoltarBotao" type="button" onClick={aoVoltar} title="Voltar para os dashboards"><ArrowLeft size={15} /><span>Voltar</span></button>}
           <div className="biAtualizacaoTv">
             <span>Última Atualização:</span>
             <strong>{ultimaAtualizacao ? ultimaAtualizacao.toLocaleString('pt-BR') : 'Aguardando atualização'}</strong>
           </div>
+          {modoTv && dados.filtros.length > 0 && (
+            <button
+              className="biTvFiltroBotao"
+              type="button"
+              onClick={() => { setFiltrosRascunho(filtros); setFiltrosPainelAberto(true); }}
+              title="Filtrar dashboard"
+            >
+              <Filter size={15} />
+              <strong>{quantidadeFiltrosAtivos}</strong>
+            </button>
+          )}
           {!modoTv && <button className="ghost" type="button" onClick={aoVoltar} title="Voltar"><ArrowLeft size={15} /></button>}
           {!modoTv && <button className="ghost" type="button" onClick={carregarDashboard} title="Atualizar dashboard agora"><RefreshCw size={15} /></button>}
           {!modoTv && <button className="ghost" type="button" onClick={() => setModoTv(true)} title="Modo TV"><Monitor size={15} /></button>}
@@ -1530,14 +1708,14 @@ function BiDashboardVisualizador({ dashboardId, empresaAtiva, usuario, modoTvIni
         <div className="biChipsFiltros">
           {buscaDebounced.trim() && <button type="button" onClick={() => { setBuscaRapida(''); setBuscaDebounced(''); }}>Busca: {buscaDebounced}<X size={13} /></button>}
           {filtrosAtivos.map(([nome, valor]) => (
-            <button key={nome} type="button" onClick={() => {
+            <button key={nome} type="button" disabled={Boolean(dados.filtros.find((filtro) => filtro.nome === nome)?.bloqueado)} onClick={() => {
               const proximos = { ...filtros };
               delete proximos[nome];
               setFiltros(proximos);
               setFiltrosRascunho(proximos);
               window.sessionStorage.setItem(`bi_dashboard_filtros_${dashboardId}`, JSON.stringify(proximos));
             }}>
-              {String(dados.filtros.find((filtro) => String(filtro.nome) === nome)?.label ?? nome)}: {String(valor)}<X size={13} />
+              {String(dados.filtros.find((filtro) => String(filtro.nome) === nome)?.label ?? nome)}: {String(valor)}{!dados.filtros.find((filtro) => filtro.nome === nome)?.bloqueado && <X size={13} />}
             </button>
           ))}
         </div>
@@ -1549,21 +1727,29 @@ function BiDashboardVisualizador({ dashboardId, empresaAtiva, usuario, modoTvIni
         {widgets.map((widget) => <BiWidgetContainer key={String(widget.id)} widget={widget} filtros={filtrosExecucao} modoTv={modoTv} />)}
         {widgets.length === 0 && <EstadoBi titulo="Sem widgets" descricao="Adicione widgets no builder para montar esta pagina." />}
       </section>
-      {!modoTv && filtrosPainelAberto && (
+      {filtrosPainelAberto && (
         <div className="biFiltroOverlay" onMouseDown={() => setFiltrosPainelAberto(false)}>
           <aside className="biFiltroPainel" onMouseDown={(evento) => evento.stopPropagation()}>
             <header>
               <div>
                 <span>Filtros do dashboard</span>
-                <h3>Refinar Estoque do CD</h3>
+                <h3>Filtrar dashboard</h3>
                 <p>{quantidadeFiltrosAtivos} filtro(s) ativo(s) · {dados.filtros.length} opcoes disponiveis</p>
               </div>
               <button type="button" onClick={() => setFiltrosPainelAberto(false)} title="Fechar filtros"><X size={18} /></button>
             </header>
             <div className="biFiltroCampos">
+              {dados.dashboard.acesso_dados?.restrito && <p role="status">{dados.dashboard.acesso_dados.tipo === 'BLOQUEADO' ? dados.dashboard.acesso_dados.motivo : `Acesso limitado ${dados.dashboard.acesso_dados.tipo === 'VENDEDOR' ? 'ao vendedor' : 'ao departamento'}: ${dados.dashboard.acesso_dados.nome || dados.dashboard.acesso_dados.codigo}.`}</p>}
               {dados.filtros.map((filtro) => {
                 const nome = String(filtro.nome);
                 const tipo = String(filtro.tipo ?? 'TEXTO').toUpperCase();
+                const opcoes = opcoesFiltroBi(filtro.opcoes_json);
+                if (filtro.bloqueado) return <label key={nome}><span>{String(filtro.label ?? nome)}</span><input disabled value={opcoes.map((opcao) => opcao.label).join(', ') || 'Definido pelo acesso do usuario'} /></label>;
+                if (tipo === 'SELECAO_MULTIPLA') {
+                  const valor = filtrosRascunho[nome];
+                  const valores = Array.isArray(valor) ? valor.map(String) : String(valor ?? '').split(',').filter(Boolean);
+                  return <BiFiltroBuscaMultipla key={nome} rotulo={String(filtro.label ?? nome)} placeholder="Buscar por codigo ou nome..." itens={opcoes.map((opcao) => ({ valor: opcao.valor, titulo: opcao.label, detalhe: opcao.valor }))} valores={valores} busca={buscasFiltros[nome] ?? ''} onBusca={(busca) => setBuscasFiltros((atuais) => ({ ...atuais, [nome]: busca }))} onChange={(selecionados) => setFiltrosRascunho((atuais) => ({ ...atuais, [nome]: selecionados }))} />;
+                }
                 return (
                   <label key={String(filtro.id ?? nome)}>
                     <span>{String(filtro.label ?? nome)}</span>
@@ -1572,6 +1758,11 @@ function BiDashboardVisualizador({ dashboardId, empresaAtiva, usuario, modoTvIni
                         <option value="">Todos</option>
                         <option value="true">Sim</option>
                         <option value="false">Nao</option>
+                      </select>
+                    ) : tipo.includes('SELECAO') && opcoes.length > 0 ? (
+                      <select value={String(filtrosRascunho[nome] ?? '')} onChange={(evento) => setFiltrosRascunho({ ...filtrosRascunho, [nome]: evento.target.value })}>
+                        <option value="">Todos</option>
+                        {opcoes.map((opcao) => <option key={opcao.valor} value={opcao.valor}>{opcao.label}</option>)}
                       </select>
                     ) : tipo.includes('DATA') ? (
                       <input type="date" value={String(filtrosRascunho[nome] ?? '')} onChange={(evento) => setFiltrosRascunho({ ...filtrosRascunho, [nome]: evento.target.value })} />
@@ -1585,7 +1776,7 @@ function BiDashboardVisualizador({ dashboardId, empresaAtiva, usuario, modoTvIni
               })}
             </div>
             <footer>
-              <button type="button" className="ghost" onClick={() => { setFiltros({}); setFiltrosRascunho({}); window.sessionStorage.removeItem(`bi_dashboard_filtros_${dashboardId}`); }}>Limpar filtros</button>
+              <button type="button" className="ghost" onClick={() => { setFiltros({}); setFiltrosRascunho({}); setBuscaRapida(''); setBuscaDebounced(''); window.sessionStorage.removeItem(`bi_dashboard_filtros_${dashboardId}`); }}>Limpar filtros</button>
               <button type="button" className="primary" onClick={() => { setFiltros(filtrosRascunho); window.sessionStorage.setItem(`bi_dashboard_filtros_${dashboardId}`, JSON.stringify(filtrosRascunho)); setFiltrosPainelAberto(false); }}>Aplicar filtros</button>
             </footer>
           </aside>
@@ -1618,6 +1809,9 @@ export function BusinessIntelligenceDashboards({ usuario, empresaAtiva }: { usua
   const [modalWidgetCompacto, setModalWidgetCompacto] = useState(false);
   const [modalPreviewWidgetAberto, setModalPreviewWidgetAberto] = useState(false);
   const [promptIaAberto, setPromptIaAberto] = useState(false);
+  const [importacaoPreview, setImportacaoPreview] = useState<RegistroGenerico | null>(null);
+  const [importacaoPagina, setImportacaoPagina] = useState(0);
+  const [importando, setImportando] = useState(false);
   const [mensagem, setMensagem] = useState('');
   const [erro, setErro] = useState('');
   const podeEditar = usuarioPodeBi(usuario, ['BI_EDITAR_DASHBOARDS', 'BI_CRIAR_DASHBOARDS']);
@@ -1712,8 +1906,7 @@ export function BusinessIntelligenceDashboards({ usuario, empresaAtiva }: { usua
   }, [visualizandoId, modoTvId]);
 
   if (visualizandoId || modoTvId) {
-    const tvAbertoPeloModulo = window.sessionStorage.getItem('bi_tv_aberto_pelo_modulo') === '1';
-    return <BiDashboardVisualizador dashboardId={Number(visualizandoId ?? modoTvId)} empresaAtiva={empresaAtiva} usuario={usuario} modoTvInicial={Boolean(modoTvId)} permitirRetornoTv={Boolean(modoTvId) && tvAbertoPeloModulo} aoVoltar={() => { setVisualizandoId(null); setModoTvId(null); window.sessionStorage.removeItem('bi_tv_aberto_pelo_modulo'); window.history.pushState(null, '', '/Business_Intelligence/Dashboards'); }} />;
+    return <BiDashboardVisualizador dashboardId={Number(visualizandoId ?? modoTvId)} empresaAtiva={empresaAtiva} usuario={usuario} modoTvInicial={Boolean(modoTvId)} aoVoltar={() => { setVisualizandoId(null); setModoTvId(null); window.sessionStorage.removeItem('bi_tv_aberto_pelo_modulo'); window.history.pushState(null, '', '/Business_Intelligence/Dashboards'); }} />;
   }
 
   async function salvarDashboard(evento: FormEvent) {
@@ -1823,14 +2016,62 @@ export function BusinessIntelligenceDashboards({ usuario, empresaAtiva }: { usua
   async function importarDashboard(evento: ChangeEvent<HTMLInputElement>) {
     const arquivo = evento.target.files?.[0];
     if (!arquivo) return;
-    const texto = await arquivo.text();
-    const pacote = JSON.parse(texto);
-    await importarDashboardBi(detalhe?.dashboard?.id ? { ...pacote, dashboard_destino_id: detalhe.dashboard.id } : pacote);
     evento.target.value = '';
-    setMensagem(detalhe?.dashboard?.id ? 'Dashboard atualizado pela importacao com sucesso.' : 'Dashboard importado com sucesso.');
-    await carregar();
-    if (detalhe?.dashboard?.id) {
-      await carregarDetalhe(Number(detalhe.dashboard.id));
+    setErro('');
+    setMensagem('');
+    try {
+      const pacote = JSON.parse((await arquivo.text()).replace(/^\uFEFF/, ''));
+      const problemas: string[] = [];
+      const objeto = (valor: any) => valor && typeof valor === 'object' && !Array.isArray(valor);
+      if (!objeto(pacote)) throw new Error('O arquivo deve conter um objeto JSON.');
+      if (pacote.tipo !== 'CONTROL_S_HUB_BI_DASHBOARD') problemas.push('Tipo do arquivo deve ser CONTROL_S_HUB_BI_DASHBOARD.');
+      if (!objeto(pacote.dashboard)) problemas.push('Dashboard ausente ou invalido.');
+      if (!String(pacote.dashboard?.nome ?? '').trim()) problemas.push('Informe o nome do dashboard.');
+      for (const campo of ['paginas', 'widgets', 'filtros']) {
+        if (!Array.isArray(pacote.dashboard?.[campo])) problemas.push(`dashboard.${campo} deve ser uma lista.`);
+      }
+      if (!Array.isArray(pacote.consultas)) problemas.push('consultas deve ser uma lista.');
+      const paginas = Array.isArray(pacote.dashboard?.paginas) ? pacote.dashboard.paginas : [];
+      const consultasImportadas = Array.isArray(pacote.consultas) ? pacote.consultas : [];
+      if (!paginas.length) problemas.push('Adicione ao menos uma pagina.');
+      paginas.forEach((pagina: any, indice: number) => {
+        if (!objeto(pagina) || !String(pagina.nome ?? '').trim()) problemas.push(`Pagina ${indice + 1}: nome obrigatorio.`);
+      });
+      consultasImportadas.forEach((consulta: any, indice: number) => {
+        if (!objeto(consulta) || !String(consulta.nome ?? '').trim() || !String(consulta.sql_consulta ?? '').trim()) problemas.push(`Consulta ${indice + 1}: nome e SQL obrigatorios.`);
+      });
+      (Array.isArray(pacote.dashboard?.filtros) ? pacote.dashboard.filtros : []).forEach((filtro: any, indice: number) => {
+        if (!objeto(filtro) || !String(filtro.nome ?? '').trim()) problemas.push(`Filtro ${indice + 1}: nome obrigatorio.`);
+      });
+      (Array.isArray(pacote.dashboard?.widgets) ? pacote.dashboard.widgets : []).forEach((widget: any, indice: number) => {
+        if (!objeto(widget)) { problemas.push(`Widget ${indice + 1}: objeto invalido.`); return; }
+        if (!String(widget.titulo ?? '').trim()) problemas.push(`Widget ${indice + 1}: titulo obrigatorio.`);
+        if (!consultasImportadas.some((consulta: any) => objeto(consulta) && (widget.consulta_id ? String(consulta.id) === String(widget.consulta_id) : consulta.nome === (widget.consulta_nome ?? widget.consulta)))) problemas.push(`Widget ${indice + 1}: consulta vinculada nao encontrada no arquivo.`);
+        if (widget.pagina_id && !paginas.some((pagina: any) => objeto(pagina) && String(pagina.id) === String(widget.pagina_id))) problemas.push(`Widget ${indice + 1}: pagina vinculada nao encontrada.`);
+        if (!widget.pagina_id && widget.pagina_nome && !paginas.some((pagina: any) => objeto(pagina) && pagina.nome === widget.pagina_nome)) problemas.push(`Widget ${indice + 1}: pagina vinculada nao encontrada.`);
+        for (const campo of ['largura', 'altura']) if (widget[campo] != null && (!Number.isFinite(Number(widget[campo])) || Number(widget[campo]) <= 0)) problemas.push(`Widget ${indice + 1}: ${campo} deve ser positiva.`);
+      });
+      if (problemas.length) throw new Error(problemas.join('\n'));
+      setImportacaoPagina(0);
+      setImportacaoPreview(detalhe?.dashboard?.id ? { ...pacote, dashboard_destino_id: detalhe.dashboard.id } : pacote);
+    } catch (error) {
+      setErro(`JSON invalido: ${error instanceof Error ? error.message : 'Falha ao ler arquivo.'}`);
+    }
+  }
+
+  async function confirmarImportacao() {
+    if (!importacaoPreview || importando) return;
+    setImportando(true);
+    try {
+      await importarDashboardBi(importacaoPreview);
+      setImportacaoPreview(null);
+      setMensagem('Dashboard importado com sucesso.');
+      await carregar();
+      if (detalhe?.dashboard?.id) await carregarDetalhe(Number(detalhe.dashboard.id));
+    } catch (error) {
+      setErro(error instanceof Error ? error.message : 'Falha ao importar dashboard.');
+    } finally {
+      setImportando(false);
     }
   }
 
@@ -1858,6 +2099,10 @@ Contrato de importacao:
 - Responda somente com JSON valido. Nao use markdown.
 - Use "tipo": "CONTROL_S_HUB_BI_DASHBOARD" e "versao": 1.
 - O objeto "dashboard" deve conter "paginas", "widgets" e "filtros".
+- Cada filtro deve conter "nome", "label", "tipo" e "campo". O "nome" deve ser igual ao parametro usado no SQL sem os dois-pontos.
+- Tipos de filtro aceitos na interface: TEXTO, NUMERO, DATA, BOOLEANO, SELECAO_UNICA e SELECAO_MULTIPLA. Em selecoes, informe "opcoes_json" como lista de objetos { "valor": "...", "label": "..." }.
+- Para acesso por vendedor/departamento, use os filtros SELECAO_MULTIPLA "vendedores" e "departamentos". Todas as consultas devem ter parametros_json.acesso_dados = { "versao": 1 } e um marcador SQL /*BI_ESCOPO ALIAS.VENDEDOR ALIAS.DEPARTAMENTOVENDEDOR*/ no WHERE da origem, antes de agrupamentos. O backend fixa o vendedor ou departamento do usuario com BI_VISUALIZAR_SOMENTE_PROPRIOS_DADOS e bloqueia os dois filtros. Consulte docs/business-intelligence-importacao-json.md.
+- Para intervalos de data, use dois filtros, por exemplo "data_inicial" e "data_final", e os mesmos parametros :data_inicial e :data_final nas consultas.
 - O array "consultas" deve conter todas as consultas usadas pelos widgets.
 - Cada widget deve apontar para uma consulta por "consulta_nome", exatamente igual ao campo "nome" da consulta.
 - Cada widget pode apontar para pagina por "pagina_nome"; se omitir, use "Visao Geral".
@@ -1928,6 +2173,26 @@ Crie o dashboard solicitado pelo usuario com visual premium, consultas SQL simul
 
   return (
     <section className="biModulo">
+      {importacaoPreview && (
+        <div className="biDetalheOverlay" role="dialog" aria-modal="true" aria-label="Previa da importacao">
+          <section className="biDetalheModal">
+            <header>
+              <div><span>Previa da importacao</span><h3>{String(importacaoPreview.dashboard.nome)}</h3><p>{importacaoPreview.dashboard_destino_id ? 'A confirmacao substituira as paginas e widgets do dashboard selecionado.' : 'Confirme para importar este dashboard.'} Layout sem execucao das consultas.</p></div>
+              <button type="button" disabled={importando} onClick={() => setImportacaoPreview(null)} aria-label="Fechar previa"><X size={18} /></button>
+            </header>
+            <div className="biPaginas">{importacaoPreview.dashboard.paginas.map((pagina: any, indice: number) => <button type="button" key={indice} className={importacaoPagina === indice ? 'active' : ''} onClick={() => setImportacaoPagina(indice)}>{pagina.nome}</button>)}</div>
+            <div style={{ overflow: 'auto', minHeight: 0 }}>
+              <div className="biWidgetsGrid">
+                {importacaoPreview.dashboard.widgets.filter((widget: any) => {
+                  const pagina = importacaoPreview.dashboard.paginas[importacaoPagina];
+                  return widget.pagina_id ? String(widget.pagina_id) === String(pagina.id) : widget.pagina_nome ? widget.pagina_nome === pagina.nome : importacaoPagina === 0;
+                }).map((widget: any, indice: number) => <article className="biWidget" key={indice} style={{ gridColumn: `span ${Math.min(15, Math.max(2, Number(widget.largura ?? 3)))}`, minHeight: 120, borderTop: `3px solid ${widget.cor_principal ?? '#16a34a'}` }}><header><div><span>{widget.tipo_widget ?? 'KPI'}</span><h3>{widget.titulo}</h3></div></header><div className="biWidgetConteudo"><p>{widget.subtitulo ?? widget.descricao ?? ''}</p><small>{widget.consulta_nome ?? importacaoPreview.consultas.find((consulta: any) => String(consulta.id) === String(widget.consulta_id))?.nome}</small></div></article>)}
+              </div>
+            </div>
+            <div className="biFormAcoes"><button type="button" className="ghost" disabled={importando} onClick={() => setImportacaoPreview(null)}>Cancelar</button><button type="button" className="primary" disabled={importando} onClick={confirmarImportacao}>{importando ? 'Importando...' : 'Confirmar importacao'}</button></div>
+          </section>
+        </div>
+      )}
       <div className="barraAcoesTela biTopoModulo">
         <div>
           <span>Business Intelligence</span>
@@ -2089,6 +2354,7 @@ Crie o dashboard solicitado pelo usuario com visual premium, consultas SQL simul
                 <BiCampo rotulo="Pagina"><select value={String(formWidget.pagina_id ?? '')} onChange={(evento) => setFormWidget({ ...formWidget, pagina_id: Number(evento.target.value) })}>{detalhe?.paginas.map((pagina) => <option key={String(pagina.id)} value={String(pagina.id)}>{String(pagina.nome)}</option>)}</select></BiCampo>
                 <BiCampo rotulo="Consulta"><select value={String(formWidget.consulta_id ?? '')} onChange={(evento) => setFormWidget({ ...formWidget, consulta_id: Number(evento.target.value) })}><option value="">Selecione</option>{consultas.map((consulta) => <option key={String(consulta.id)} value={String(consulta.id)}>{String(consulta.nome)}</option>)}</select></BiCampo>
                 <BiCampo rotulo="Cor principal"><input type="color" value={String(formWidget.cor_principal ?? '#2563eb')} onChange={(evento) => setFormWidget({ ...formWidget, cor_principal: evento.target.value })} /></BiCampo>
+                <BiCampo rotulo="Cor da fonte"><div className="biCorFonteControle"><input type="color" aria-label="Cor da fonte" value={String(formWidget.cor_fonte || '#ffffff')} onChange={(evento) => setFormWidget({ ...formWidget, cor_fonte: evento.target.value })} /><label><input type="checkbox" checked={!formWidget.cor_fonte} onChange={(evento) => setFormWidget({ ...formWidget, cor_fonte: evento.target.checked ? null : '#ffffff' })} /> Usar padrao</label></div></BiCampo>
                 <BiCampo rotulo="Largura"><input type="number" min={2} max={15} value={Number(formWidget.largura ?? 3)} onChange={(evento) => setFormWidget({ ...formWidget, largura: Number(evento.target.value) })} /></BiCampo>
                 <BiCampo rotulo="Altura"><input type="number" min={1} max={8} value={Number(formWidget.altura ?? 2)} onChange={(evento) => setFormWidget({ ...formWidget, altura: Number(evento.target.value) })} /></BiCampo>
                 <BiCampo rotulo="Top X"><select value={String(formWidget.top_x_registros ?? '10')} onChange={(evento) => setFormWidget({ ...formWidget, top_x_registros: evento.target.value })}><option value="5">Top 5</option><option value="10">Top 10</option><option value="20">Top 20</option><option value="50">Top 50</option><option value="100">Top 100</option><option value="">Todos</option></select></BiCampo>
@@ -2323,6 +2589,20 @@ export function BiConsultasEditor() {
     }
   }
 
+  async function excluirConsulta(consulta: RegistroGenerico) {
+    const nome = String(consulta.nome ?? 'esta consulta');
+    if (!window.confirm(`Excluir permanentemente a consulta "${nome}"? Esta acao nao pode ser desfeita.`)) return;
+    try {
+      setErro('');
+      setMensagem('');
+      await excluirConsultaBi(Number(consulta.id));
+      setMensagem(`Consulta "${nome}" excluida definitivamente.`);
+      await carregar();
+    } catch (error) {
+      setErro(error instanceof Error ? error.message : 'Falha ao excluir consulta.');
+    }
+  }
+
   const consultasFiltradas = consultas.filter((consulta) => {
     const termo = filtro.trim().toLocaleLowerCase('pt-BR');
     if (!termo) return true;
@@ -2364,7 +2644,7 @@ export function BiConsultasEditor() {
             <>
               <button className="ghost" type="button" onClick={() => editarConsulta(consulta)}>Editar</button>
               <button className="ghost" type="button" onClick={() => { const consultaTeste = { ...consulta, fonte_dados_id: obterValorFonteConsulta(consulta) }; editarConsulta(consulta); testarConsultaBi(normalizarConsultaParaEnvio(consultaTeste), {}, 5).then((resultado) => { setPreview(resultado); setModalPreviewConsultaAberto(true); }).catch((error) => setErro(error instanceof Error ? error.message : 'Falha ao testar consulta.')); }}>Testar</button>
-              <button className="ghost danger" type="button" onClick={() => excluirConsultaBi(Number(consulta.id)).then(carregar)}>Excluir</button>
+              <button className="ghost danger" type="button" onClick={() => excluirConsulta(consulta)}>Excluir</button>
             </>
           )}
         />
@@ -2440,6 +2720,997 @@ export function BiConsultasEditor() {
   );
 }
 
+const emailHintBi = 'Para informar mais de um e-mail, separe os endereços com ;';
+
+function exportarHtmlExcelBi(nomeArquivo: string, linhas: RegistroGenerico[], colunas: string[]) {
+  const escaparHtml = (valor: unknown) => String(valor ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  const cabecalho = colunas.map((coluna) => `<th>${escaparHtml(rotuloCampoBi(coluna))}</th>`).join('');
+  const corpo = linhas.map((linha) => `<tr>${colunas.map((coluna) => `<td>${escaparHtml(formatarCelulaBi(coluna, linha[coluna]))}</td>`).join('')}</tr>`).join('');
+  const html = `<!doctype html><html><head><meta charset="utf-8" /></head><body><table><thead><tr>${cabecalho}</tr></thead><tbody>${corpo}</tbody></table></body></html>`;
+  const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${nomeArquivo}-${new Date().toISOString().slice(0, 10)}.xls`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function PainelCadastroBi({
+  titulo,
+  subtitulo,
+  linhas,
+  colunas,
+  formulario,
+  setFormulario,
+  campos,
+  carregar,
+  salvar,
+  excluir,
+  acoesExtras
+}: {
+  titulo: string;
+  subtitulo: string;
+  linhas: RegistroGenerico[];
+  colunas: string[];
+  formulario: RegistroGenerico;
+  setFormulario: (dados: RegistroGenerico) => void;
+  campos: JSX.Element;
+  carregar: () => void;
+  salvar: (evento: FormEvent) => void | Promise<void>;
+  excluir: (id: number) => Promise<unknown>;
+  acoesExtras?: (linha: RegistroGenerico) => JSX.Element | null;
+}) {
+  const [modalAberto, setModalAberto] = useState(false);
+  const [filtro, setFiltro] = useState('');
+  const termo = filtro.trim().toLowerCase();
+  const linhasFiltradas = termo
+    ? linhas.filter((linha) => Object.values(linha).some((valor) => String(valor ?? '').toLowerCase().includes(termo)))
+    : linhas;
+
+  async function aoSalvar(evento: FormEvent) {
+    await salvar(evento);
+    setModalAberto(false);
+  }
+
+  function novoRegistro() {
+    setFormulario({ ativo: true });
+    setModalAberto(true);
+  }
+
+  function editarRegistro(linha: RegistroGenerico) {
+    setFormulario(linha);
+    setModalAberto(true);
+  }
+
+  return (
+    <section className="painelTabela biSubTela">
+      <header>
+        <div>
+          <span>Business Intelligence</span>
+          <h2>{titulo}</h2>
+          <p>{subtitulo}</p>
+        </div>
+        <div className="biHeaderAcoes">
+          <button className="ghost" type="button" onClick={carregar}><RefreshCw size={15} />Atualizar</button>
+          <button className="primary" type="button" onClick={novoRegistro}><Plus size={15} />Novo</button>
+        </div>
+      </header>
+      <div className="biCadastroToolbar">
+        <Filter size={16} />
+        <input value={filtro} onChange={(evento) => setFiltro(evento.target.value)} placeholder={`Filtrar ${titulo.toLowerCase()} por qualquer campo...`} />
+        <span>{linhasFiltradas.length} de {linhas.length} registro(s)</span>
+      </div>
+      <BiTabelaSimples
+        linhas={linhasFiltradas}
+        colunas={colunas}
+        acoes={(linha) => (
+          <>
+            {acoesExtras?.(linha)}
+            <button className="ghost" type="button" onClick={() => editarRegistro(linha)}>Editar</button>
+            <button className="ghost danger" type="button" onClick={() => excluir(Number(linha.id)).then(carregar)}>Excluir</button>
+          </>
+        )}
+      />
+      {modalAberto && (
+        <div className="biDetalheOverlay" role="dialog" aria-modal="true" aria-label={`Editar ${titulo}`}>
+          <section className="biDetalheModal biCadastroModal">
+            <header>
+              <div>
+                <span>Cadastro auxiliar</span>
+                <h3>{formulario.id ? `Editar ${titulo}` : `Novo ${titulo}`}</h3>
+                <p>Preencha os campos e salve para atualizar o cadastro usado no BI.</p>
+              </div>
+              <button type="button" onClick={() => setModalAberto(false)} title="Fechar"><X size={18} /></button>
+            </header>
+            <form className="biCadastroAuxiliarForm" onSubmit={aoSalvar}>
+              {campos}
+              <div className="biFormAcoes biCampoGrande">
+                <button className="ghost" type="button" onClick={() => setModalAberto(false)}>Cancelar</button>
+                <button className="primary" type="submit"><Save size={15} />Salvar</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function BiDepartamentosAuxiliares() {
+  const [linhas, setLinhas] = useState<RegistroGenerico[]>([]);
+  const [formulario, setFormulario] = useState<RegistroGenerico>({ ativo: true });
+  const [erro, setErro] = useState('');
+
+  const carregar = () => listarDepartamentosBi().then(setLinhas).catch((error) => setErro(error instanceof Error ? error.message : 'Falha ao carregar departamentos.'));
+  useEffect(() => { carregar(); }, []);
+
+  async function salvar(evento: FormEvent) {
+    evento.preventDefault();
+    setErro('');
+    await salvarDepartamentoBi(formulario);
+    setFormulario({ ativo: true });
+    carregar();
+  }
+
+  return (
+    <>
+      {erro && <div className="alerta">{erro}</div>}
+      <PainelCadastroBi
+        titulo="Departamento"
+        subtitulo="Mesmo cadastro de departamentos disponível no BI, com e-mails gerenciais e financeiros para automações."
+        linhas={linhas}
+        colunas={['codigo_decis', 'descricao', 'filial_decis', 'codigo_origem_decis', 'email_gerente', 'email_financeiro', 'ativo']}
+        formulario={formulario}
+        setFormulario={setFormulario}
+        carregar={carregar}
+        excluir={excluirDepartamentoBi}
+        salvar={salvar}
+        campos={(
+          <>
+            <BiCampo rotulo="Código Decis"><input value={String(formulario.codigo_decis ?? '')} onChange={(e) => setFormulario({ ...formulario, codigo_decis: e.target.value })} /></BiCampo>
+            <BiCampo rotulo="Descrição"><input value={String(formulario.descricao ?? '')} onChange={(e) => setFormulario({ ...formulario, descricao: e.target.value })} /></BiCampo>
+            <BiCampo rotulo="Filial Decis"><input value={String(formulario.filial_decis ?? '')} onChange={(e) => setFormulario({ ...formulario, filial_decis: e.target.value })} /></BiCampo>
+            <BiCampo rotulo="Código origem"><input value={String(formulario.codigo_origem_decis ?? '')} onChange={(e) => setFormulario({ ...formulario, codigo_origem_decis: e.target.value })} /></BiCampo>
+            <label className="biCampo"><span>E-mail Gerente</span><input value={String(formulario.email_gerente ?? '')} placeholder="gerente@empresa.com.br;outro@empresa.com.br" onChange={(e) => setFormulario({ ...formulario, email_gerente: e.target.value })} /><small>{emailHintBi}</small></label>
+            <label className="biCampo"><span>E-mail Financeiro</span><input value={String(formulario.email_financeiro ?? '')} placeholder="financeiro@empresa.com.br;outro@empresa.com.br" onChange={(e) => setFormulario({ ...formulario, email_financeiro: e.target.value })} /><small>{emailHintBi}</small></label>
+            <label className="biCheck"><input type="checkbox" checked={Boolean(formulario.ativo ?? true)} onChange={(e) => setFormulario({ ...formulario, ativo: e.target.checked })} />Ativo</label>
+          </>
+        )}
+      />
+    </>
+  );
+}
+
+export function BiMotoristasPessoas() {
+  const [linhas, setLinhas] = useState<RegistroGenerico[]>([]);
+  const [departamentos, setDepartamentos] = useState<RegistroGenerico[]>([]);
+  const [usuariosVinculo, setUsuariosVinculo] = useState<RegistroGenerico[]>([]);
+  const [perfis, setPerfis] = useState<RegistroGenerico[]>([]);
+  const [motoristaUsuario, setMotoristaUsuario] = useState<RegistroGenerico | null>(null);
+  const [perfilUsuarioRapido, setPerfilUsuarioRapido] = useState(() => localStorage.getItem('biPerfilUsuarioMotoristaPessoa') ?? '');
+  const [mensagem, setMensagem] = useState('');
+  const [formulario, setFormulario] = useState<RegistroGenerico>({ ativo: true });
+  const [erro, setErro] = useState('');
+
+  const carregar = () => {
+    Promise.all([listarMotoristasBi(), listarDepartamentosBi(), listarUsuariosVinculoBi(), listarPerfis()])
+      .then(([motoristas, deps, usuarios, perfisLista]) => { setLinhas(motoristas); setDepartamentos(deps); setUsuariosVinculo(usuarios); setPerfis(perfisLista); })
+      .catch((error) => setErro(error instanceof Error ? error.message : 'Falha ao carregar motoristas/pessoas.'));
+  };
+  useEffect(carregar, []);
+
+  async function salvar(evento: FormEvent) {
+    evento.preventDefault();
+    setErro('');
+    await salvarMotoristaBi(formulario);
+    setFormulario({ ativo: true });
+    carregar();
+  }
+
+  function podeGerarUsuario(linha: RegistroGenerico) {
+    const cpf = String(linha.cpf ?? '').replace(/\D/g, '');
+    const email = String(linha.email_notificacao ?? linha.email ?? '').trim();
+    return !linha.usuario_id && cpf.length >= 4 && Boolean(email);
+  }
+
+  async function confirmarGerarUsuario() {
+    if (!motoristaUsuario) return;
+    if (!perfilUsuarioRapido) {
+      setErro('Selecione o perfil do usuário.');
+      return;
+    }
+    setErro('');
+    setMensagem('');
+    try {
+      const usuario = await gerarUsuarioMotoristaPessoaBi(Number(motoristaUsuario.id), Number(perfilUsuarioRapido));
+      localStorage.setItem('biPerfilUsuarioMotoristaPessoa', String(perfilUsuarioRapido));
+      setMensagem(`Usuário ${String(usuario.email)} criado e vinculado. Senha inicial: ${String(usuario.senha_inicial)}.`);
+      setMotoristaUsuario(null);
+      await carregar();
+    } catch (error) {
+      setErro(error instanceof Error ? error.message : 'Falha ao criar usuário.');
+    }
+  }
+
+  return (
+    <>
+      {mensagem && <div className="sucesso">{mensagem}</div>}
+      {erro && <div className="alerta">{erro}</div>}
+      <PainelCadastroBi
+        titulo="Motorista / Pessoa"
+        subtitulo="Mesmo cadastro de motoristas/pessoas disponível no BI, com e-mails de notificação e identificação de vendedor para integração."
+        linhas={linhas}
+        colunas={['codigo_decis', 'nome', 'cpf', 'departamento_descricao', 'usuario_nome', 'email', 'email_notificacao', 'vendedor', 'ajudante', 'coordenador', 'ativo']}
+        formulario={formulario}
+        setFormulario={setFormulario}
+        carregar={carregar}
+        excluir={excluirMotoristaBi}
+        salvar={salvar}
+        acoesExtras={(linha) => podeGerarUsuario(linha)
+          ? <button className="ghost" type="button" onClick={() => setMotoristaUsuario(linha)}>Criar usuário</button>
+          : null}
+        campos={(
+          <>
+            <BiCampo rotulo="Código Decis"><input value={String(formulario.codigo_decis ?? '')} onChange={(e) => setFormulario({ ...formulario, codigo_decis: e.target.value })} /></BiCampo>
+            <BiCampo rotulo="Nome"><input value={String(formulario.nome ?? '')} onChange={(e) => setFormulario({ ...formulario, nome: e.target.value })} /></BiCampo>
+            <BiCampo rotulo="CPF"><input value={String(formulario.cpf ?? '')} onChange={(e) => setFormulario({ ...formulario, cpf: e.target.value })} /></BiCampo>
+            <BiCampo rotulo="Departamento"><select value={String(formulario.departamento_id ?? '')} onChange={(e) => setFormulario({ ...formulario, departamento_id: e.target.value || null })}><option value="">Sem departamento</option>{departamentos.map((dep) => <option key={String(dep.id)} value={String(dep.id)}>{String(dep.descricao ?? dep.codigo_decis)}</option>)}</select></BiCampo>
+            <BiCampo rotulo="Usuário vinculado"><select value={String(formulario.usuario_id ?? '')} onChange={(e) => setFormulario({ ...formulario, usuario_id: e.target.value ? Number(e.target.value) : null })}><option value="">Sem usuário vinculado</option>{usuariosVinculo.map((usuario) => <option key={String(usuario.id)} value={String(usuario.id)}>{String(usuario.nome ?? usuario.email)}</option>)}</select></BiCampo>
+            <label className="biCampo"><span>E-mail</span><input value={String(formulario.email ?? '')} placeholder="pessoa@empresa.com.br;outro@empresa.com.br" onChange={(e) => setFormulario({ ...formulario, email: e.target.value })} /><small>{emailHintBi}</small></label>
+            <label className="biCampo"><span>E-mail Notificação</span><input value={String(formulario.email_notificacao ?? '')} placeholder="notificacao@empresa.com.br;outro@empresa.com.br" onChange={(e) => setFormulario({ ...formulario, email_notificacao: e.target.value })} /><small>{emailHintBi}. Se não preencher, será utilizado o campo E-mail.</small></label>
+            <label className="biCheck"><input type="checkbox" checked={Boolean(formulario.vendedor)} onChange={(e) => setFormulario({ ...formulario, vendedor: e.target.checked })} />Vendedor</label>
+            <label className="biCheck"><input type="checkbox" checked={Boolean(formulario.ajudante)} onChange={(e) => setFormulario({ ...formulario, ajudante: e.target.checked })} />Ajudante</label>
+            <label className="biCheck"><input type="checkbox" checked={Boolean(formulario.coordenador)} onChange={(e) => setFormulario({ ...formulario, coordenador: e.target.checked })} />Coordenador</label>
+            <label className="biCheck"><input type="checkbox" checked={Boolean(formulario.ativo ?? true)} onChange={(e) => setFormulario({ ...formulario, ativo: e.target.checked })} />Ativo</label>
+          </>
+        )}
+      />
+      {motoristaUsuario && (
+        <div className="biDetalheOverlay" role="dialog" aria-modal="true" aria-label="Criar usuário">
+          <section className="biDetalheModal biCadastroModal">
+            <header>
+              <div>
+                <span>Motorista / Pessoa</span>
+                <h3>Criar usuário</h3>
+                <p>{String(motoristaUsuario.nome ?? '-')} será vinculado ao usuário criado com o e-mail cadastrado.</p>
+              </div>
+              <button type="button" onClick={() => setMotoristaUsuario(null)} title="Fechar"><X size={18} /></button>
+            </header>
+            <div className="biCadastroAuxiliarForm">
+              <BiCampo rotulo="E-mail usado"><input readOnly value={String(motoristaUsuario.email_notificacao || motoristaUsuario.email || '')} /></BiCampo>
+              <BiCampo rotulo="Senha inicial"><input readOnly value={String(motoristaUsuario.cpf ?? '').replace(/\D/g, '').slice(0, 4)} /></BiCampo>
+              <BiCampo rotulo="Perfil">
+                <select value={perfilUsuarioRapido} onChange={(evento) => setPerfilUsuarioRapido(evento.target.value)}>
+                  <option value="">Selecione o perfil</option>
+                  {perfis.map((perfil) => <option key={String(perfil.id)} value={String(perfil.id)}>{String(perfil.nome)}</option>)}
+                </select>
+              </BiCampo>
+              <div className="biFormAcoes biCampoGrande">
+                <button className="ghost" type="button" onClick={() => setMotoristaUsuario(null)}>Cancelar</button>
+                <button className="primary" type="button" onClick={confirmarGerarUsuario}><UserCheck size={15} />Criar e vincular</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+    </>
+  );
+}
+
+function BiFiltroBuscaMultipla({
+  rotulo,
+  placeholder,
+  itens,
+  valores,
+  busca,
+  onBusca,
+  onChange
+}: {
+  rotulo: string;
+  placeholder: string;
+  itens: Array<{ valor: string; titulo: string; detalhe?: string }>;
+  valores: string[];
+  busca: string;
+  onBusca: (valor: string) => void;
+  onChange: (valores: string[]) => void;
+}) {
+  const termos = busca.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const selecionados = new Set(valores.filter(Boolean));
+  const itensOrdenados = [...itens].sort((a, b) => {
+    const aSelecionado = selecionados.has(a.valor) ? 0 : 1;
+    const bSelecionado = selecionados.has(b.valor) ? 0 : 1;
+    if (aSelecionado !== bSelecionado) return aSelecionado - bSelecionado;
+    return a.titulo.localeCompare(b.titulo, 'pt-BR', { numeric: true });
+  });
+  const itensFiltrados = termos.length
+    ? itensOrdenados.filter((item) => {
+      const textoItem = `${item.titulo} ${item.detalhe ?? ''} ${item.valor}`.toLowerCase();
+      return termos.every((termo) => textoItem.includes(termo));
+    })
+    : itensOrdenados;
+
+  function alternar(valor: string) {
+    if (selecionados.has(valor)) {
+      onChange(valores.filter((item) => item !== valor));
+      return;
+    }
+    onChange([...valores, valor]);
+  }
+
+  return (
+    <div className="biFiltroBuscaMultipla">
+      <div className="biFiltroBuscaTopo">
+        <span>{rotulo}</span>
+        <strong>{selecionados.size} selecionado(s)</strong>
+      </div>
+      <input value={busca} onChange={(evento) => onBusca(evento.target.value)} placeholder={placeholder} />
+      <div className="biFiltroBuscaLista">
+        {itensFiltrados.slice(0, 80).map((item) => (
+          <label key={item.valor} className={selecionados.has(item.valor) ? 'selecionado' : ''}>
+            <input type="checkbox" checked={selecionados.has(item.valor)} onChange={() => alternar(item.valor)} />
+            <span>
+              <b>{item.titulo}</b>
+              {item.detalhe && <small>{item.detalhe}</small>}
+            </span>
+          </label>
+        ))}
+        {itensFiltrados.length === 0 && <p>Nenhum resultado encontrado.</p>}
+        {itensFiltrados.length > 80 && <p>Mostrando 80 de {itensFiltrados.length}. Refine a busca para ver mais opções.</p>}
+      </div>
+      <div className="biFiltroBuscaAcoes">
+        <button className="ghost" type="button" onClick={() => onChange([])}>Limpar {rotulo.toLowerCase()}</button>
+      </div>
+    </div>
+  );
+}
+
+export function BiContasReceberFinanceiro() {
+  const [filtros, setFiltros] = useState<RegistroGenerico>({ inadimplencia: 'TODOS', dias_carencia_vencimento: 0, limite: 100 });
+  const [dados, setDados] = useState<RegistroGenerico>({ resumo: {}, linhas: [] });
+  const [departamentos, setDepartamentos] = useState<RegistroGenerico[]>([]);
+  const [motoristas, setMotoristas] = useState<RegistroGenerico[]>([]);
+  const [vendedoresSemEmail, setVendedoresSemEmail] = useState<RegistroGenerico[]>([]);
+  const [modalEmailAberto, setModalEmailAberto] = useState(false);
+  const [painelFiltrosAberto, setPainelFiltrosAberto] = useState(false);
+  const [painelColunasAberto, setPainelColunasAberto] = useState(false);
+  const [emailsEdicao, setEmailsEdicao] = useState<Record<string, string>>({});
+  const [colunasOcultas, setColunasOcultas] = useState<string[]>([]);
+  const [filtrosColuna, setFiltrosColuna] = useState<Record<string, string>>({});
+  const [largurasColuna, setLargurasColuna] = useState<Record<string, number>>({});
+  const [ordenacao, setOrdenacao] = useState<{ coluna: string; direcao: 'asc' | 'desc' }>({ coluna: 'data_vencimento', direcao: 'asc' });
+  const [pagina, setPagina] = useState(1);
+  const [itensPagina, setItensPagina] = useState<number | 'TODOS'>(10);
+  const [abaFinanceiro, setAbaFinanceiro] = useState<'dados' | 'grafico'>('dados');
+  const [buscaVendedorFiltro, setBuscaVendedorFiltro] = useState('');
+  const [buscaDepartamentoFiltro, setBuscaDepartamentoFiltro] = useState('');
+  const [buscaPortadorFiltro, setBuscaPortadorFiltro] = useState('');
+  const [filtroVendedorEmail, setFiltroVendedorEmail] = useState('');
+  const [ordenacaoVendedorEmail, setOrdenacaoVendedorEmail] = useState<{ coluna: 'codigo_decis' | 'nome'; direcao: 'asc' | 'desc' }>({ coluna: 'nome', direcao: 'asc' });
+  const [filtrosSalvos, setFiltrosSalvos] = useState<FiltroFinanceiroSalvo[]>([]);
+  const [filtroSalvoSelecionado, setFiltroSalvoSelecionado] = useState('');
+  const [nomeFiltroSalvo, setNomeFiltroSalvo] = useState('');
+  const [erro, setErro] = useState('');
+  const [carregandoMais, setCarregandoMais] = useState(false);
+  const [detalheReceber, setDetalheReceber] = useState<RegistroGenerico | null>(null);
+  const filtrosColunaJaSincronizados = useRef(false);
+  const gradeFinanceiroRef = useRef<HTMLDivElement | null>(null);
+
+  const linhas = Array.isArray(dados.linhas) ? dados.linhas as RegistroGenerico[] : [];
+  const resumo = (dados.resumo ?? {}) as RegistroGenerico;
+  const graficoValorPorVendedor = Array.isArray(dados.grafico_valor_por_vendedor) ? dados.grafico_valor_por_vendedor as RegistroGenerico[] : [];
+  const graficoInadimplencia = Array.isArray(dados.grafico_inadimplencia) ? dados.grafico_inadimplencia as RegistroGenerico[] : [];
+  const graficoVencidoPorParceiro = Array.isArray(dados.grafico_vencido_por_parceiro) ? dados.grafico_vencido_por_parceiro as RegistroGenerico[] : [];
+  const graficoValorPorPortador = Array.isArray(dados.grafico_valor_por_portador) ? dados.grafico_valor_por_portador as RegistroGenerico[] : [];
+  const opcoesPortadoresRetorno = Array.isArray(dados.opcoes_portadores) ? dados.opcoes_portadores as RegistroGenerico[] : [];
+  const colunasFinanceiro = ['empresa_id', 'loja_emitente', 'duplicata', 'pedido_id', 'vendedor', 'vendedor1_id', 'nome_vendedor1', 'departamento_vend1_id', 'departamento_vendedor1', 'vendedor2_id', 'nome_vendedor2', 'departamento_vend2_id', 'departamento_vendedor2', 'parceiro', 'parceiro1_id', 'sccat_parceiro1', 'nome_parceiro1', 'parceiro2_id', 'nome_parceiro2', 'sccat_parceiro2', 'cliente_id', 'nome_cliente', 'titulo', 'parcela', 'portador', 'data_emissao', 'data_vencimento', 'dias_atraso', 'dias_atraso_uteis', 'aliquota_juros', 'valor_titulo', 'data_pagamento', 'valor_pago', 'valor_desconto', 'valor_multa', 'valor_juros', 'valor_aberto', 'observacao', 'email_vendedor1_notificacao', 'email_vendedor2_notificacao'];
+  const colunasVisiveis = colunasFinanceiro.filter((coluna) => !colunasOcultas.includes(coluna));
+  const vendedoresSelecionados = String(filtros.vendedores_ids ?? '').split(',').filter(Boolean);
+  const departamentosSelecionados = String(filtros.departamentos_ids ?? '').split(',').filter(Boolean);
+  const portadoresSelecionados = String(filtros.portadores ?? '').split(',').filter(Boolean);
+  const opcoesVendedores = motoristas
+    .filter((m) => String(m.codigo_decis ?? '').trim())
+    .map((m) => ({
+      valor: String(m.codigo_decis),
+      titulo: String(m.nome ?? m.codigo_decis ?? 'Sem nome'),
+      detalhe: [m.codigo_decis ? `Código ${String(m.codigo_decis)}` : '', m.departamento_descricao ? String(m.departamento_descricao) : ''].filter(Boolean).join(' • ')
+    }));
+  const opcoesDepartamentos = departamentos
+    .map((d) => ({
+      valor: String(d.id),
+      titulo: String(d.descricao ?? d.codigo_decis ?? 'Sem descrição'),
+      detalhe: [d.codigo_decis ? `Código ${String(d.codigo_decis)}` : '', d.filial_decis ? `Filial ${String(d.filial_decis)}` : ''].filter(Boolean).join(' • ')
+    }));
+  const opcoesPortadores = opcoesPortadoresRetorno
+    .map((item) => String(item.portador ?? '').trim())
+    .filter(Boolean)
+    .map((portador) => ({ valor: portador, titulo: portador, detalhe: 'Portador financeiro' }));
+  const totalGraficoVendedor = Math.max(1, graficoValorPorVendedor.reduce((total, item) => total + Number(item.valor_aberto ?? 0), 0));
+  const totalGraficoInadimplencia = Math.max(1, graficoInadimplencia.reduce((total, item) => total + Number(item.valor_aberto ?? 0), 0));
+  const totalGraficoParceiro = Math.max(1, graficoVencidoPorParceiro.reduce((total, item) => total + Number(item.valor_aberto ?? 0), 0));
+  const totalGraficoPortador = Math.max(1, graficoValorPorPortador.reduce((total, item) => total + Number(item.valor_aberto ?? 0), 0));
+
+  function montarFiltrosConsulta(base = filtros) {
+    const filtrosColunas = Object.fromEntries(Object.entries(filtrosColuna)
+      .filter(([, valor]) => valor.trim())
+      .map(([coluna, valor]) => [`coluna_${coluna}`, valor.trim()]));
+    return { ...base, ...filtrosColunas, ordenar_coluna: ordenacao.coluna, ordenar_direcao: ordenacao.direcao };
+  }
+
+  const carregar = (filtrosConsulta = montarFiltrosConsulta(), adicionar = false) => {
+    setErro('');
+    if (adicionar) setCarregandoMais(true);
+    listarFinanceiroReceberBi(filtrosConsulta)
+      .then((retorno) => {
+        if (adicionar) {
+          setDados((atuais) => ({
+            ...retorno,
+            linhas: [...(Array.isArray(atuais.linhas) ? atuais.linhas as RegistroGenerico[] : []), ...(Array.isArray(retorno.linhas) ? retorno.linhas as RegistroGenerico[] : [])]
+          }));
+        } else {
+          setDados(retorno);
+          setPagina(1);
+        }
+      })
+      .catch((error) => setErro(error instanceof Error ? error.message : 'Falha ao carregar contas a receber.'))
+      .finally(() => setCarregandoMais(false));
+  };
+
+  useEffect(() => {
+    listarOpcoesFiltrosFinanceiroReceberBi()
+      .then(({ departamentos: deps, motoristas: mots }) => { setDepartamentos(deps); setMotoristas(mots); })
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    try {
+      const salvos = JSON.parse(window.localStorage.getItem(CHAVE_FILTROS_FINANCEIRO_RECEBER_BI) ?? '[]');
+      setFiltrosSalvos(Array.isArray(salvos) ? salvos : []);
+    } catch {
+      setFiltrosSalvos([]);
+    }
+  }, []);
+  useEffect(carregar, []);
+  useEffect(() => {
+    const temFiltroColuna = Object.values(filtrosColuna).some((valor) => valor.trim());
+    if (!temFiltroColuna && !filtrosColunaJaSincronizados.current) return;
+    filtrosColunaJaSincronizados.current = true;
+    const timeout = window.setTimeout(() => carregar(), 450);
+    return () => window.clearTimeout(timeout);
+  }, [filtrosColuna]);
+
+  const linhasFiltradas = useMemo(() => {
+    return linhas.filter((linha) => Object.entries(filtrosColuna).every(([coluna, termo]) => {
+      const busca = termo.trim().toLowerCase();
+      if (!busca) return true;
+      return String(linha[coluna] ?? '').toLowerCase().includes(busca);
+    }));
+  }, [linhas, filtrosColuna]);
+
+  const linhasOrdenadas = useMemo(() => {
+    return linhasFiltradas;
+  }, [linhasFiltradas]);
+
+  const totalPaginas = itensPagina === 'TODOS' ? 1 : Math.max(1, Math.ceil(linhasOrdenadas.length / itensPagina));
+  const paginaAtual = Math.min(pagina, totalPaginas);
+  const linhasPaginadas = itensPagina === 'TODOS'
+    ? linhasOrdenadas
+    : linhasOrdenadas.slice((paginaAtual - 1) * itensPagina, paginaAtual * itensPagina);
+
+  const vendedoresSemEmailFiltrados = useMemo(() => {
+    const termo = filtroVendedorEmail.trim().toLowerCase();
+    return vendedoresSemEmail
+      .filter((vendedor) => !termo || String(vendedor.codigo_decis ?? '').toLowerCase().includes(termo) || String(vendedor.nome ?? '').toLowerCase().includes(termo))
+      .sort((a, b) => {
+        const comparacao = String(a[ordenacaoVendedorEmail.coluna] ?? '').localeCompare(String(b[ordenacaoVendedorEmail.coluna] ?? ''), 'pt-BR', { numeric: true });
+        return ordenacaoVendedorEmail.direcao === 'asc' ? comparacao : -comparacao;
+      });
+  }, [vendedoresSemEmail, filtroVendedorEmail, ordenacaoVendedorEmail]);
+
+  function alternarOrdenacao(coluna: string) {
+    setOrdenacao((atual) => {
+      const proxima = atual.coluna === coluna
+        ? { coluna, direcao: atual.direcao === 'asc' ? 'desc' as const : 'asc' as const }
+        : { coluna, direcao: 'asc' as const };
+      const proximoFiltro = { ...filtros, offset: 0 };
+      setFiltros(proximoFiltro);
+      window.setTimeout(() => carregar({ ...montarFiltrosConsulta(proximoFiltro), ordenar_coluna: proxima.coluna, ordenar_direcao: proxima.direcao }), 0);
+      return proxima;
+    });
+  }
+
+  function ocultarColuna(coluna: string) {
+    setColunasOcultas((atuais) => Array.from(new Set([...atuais, coluna])));
+  }
+
+  function rolarGradeFinanceiro(direcao: 'esquerda' | 'direita') {
+    gradeFinanceiroRef.current?.scrollBy({ left: direcao === 'direita' ? 520 : -520, behavior: 'smooth' });
+  }
+
+  function alterarItensPaginaFinanceiro(valor: string) {
+    const proximoItens = valor === 'TODOS' ? 'TODOS' : Number(valor);
+    setItensPagina(proximoItens);
+    setPagina(1);
+    const proximoFiltro = {
+      ...filtros,
+      limite: valor === 'TODOS' ? TAMANHO_LOTE_FINANCEIRO_RECEBER : 100,
+      offset: 0
+    };
+    setFiltros(proximoFiltro);
+    if (valor === 'TODOS' || String(filtros.limite ?? '') === 'TODOS') {
+      carregar(montarFiltrosConsulta(proximoFiltro));
+    }
+  }
+
+  function carregarMaisReceber() {
+    const proximoFiltro = {
+      ...filtros,
+      limite: TAMANHO_LOTE_FINANCEIRO_RECEBER,
+      offset: linhas.length
+    };
+    carregar(montarFiltrosConsulta(proximoFiltro), true);
+  }
+
+  function iniciarRedimensionamentoColuna(evento: ReactMouseEvent<HTMLSpanElement>, coluna: string) {
+    evento.preventDefault();
+    evento.stopPropagation();
+    const inicioX = evento.clientX;
+    const larguraInicial = largurasColuna[coluna] ?? 150;
+    const aoMover = (movimento: MouseEvent) => {
+      const largura = Math.max(90, Math.min(520, larguraInicial + movimento.clientX - inicioX));
+      setLargurasColuna((atuais) => ({ ...atuais, [coluna]: largura }));
+    };
+    const aoSoltar = () => {
+      document.removeEventListener('mousemove', aoMover);
+      document.removeEventListener('mouseup', aoSoltar);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    document.addEventListener('mousemove', aoMover);
+    document.addEventListener('mouseup', aoSoltar);
+  }
+
+  async function abrirVendedoresSemEmail() {
+    const lista = await listarVendedoresReceberSemEmailBi();
+    setVendedoresSemEmail(lista);
+    setEmailsEdicao(Object.fromEntries(lista.map((item) => [String(item.id), String(item.email_notificacao ?? item.email ?? '')])));
+    setModalEmailAberto(true);
+  }
+
+  async function salvarEmailVendedor(id: number) {
+    await atualizarEmailNotificacaoVendedorBi(id, emailsEdicao[String(id)] ?? '');
+    await abrirVendedoresSemEmail();
+  }
+
+  async function exportarContasReceber() {
+    const retorno = await listarFinanceiroReceberBi({ ...montarFiltrosConsulta(), limite: 'TODOS', offset: 0 });
+    const linhasExportacao = Array.isArray(retorno.linhas) ? retorno.linhas as RegistroGenerico[] : [];
+    exportarHtmlExcelBi('contas-a-receber', linhasExportacao, colunasFinanceiro);
+  }
+
+  function exportarVendedoresSemEmail() {
+    const linhasExportacao = vendedoresSemEmail.map((vendedor) => ({
+      ...vendedor,
+      email_notificacao_informado: emailsEdicao[String(vendedor.id)] ?? ''
+    }));
+    exportarHtmlExcelBi('vendedores-contas-aberto-sem-email', linhasExportacao, ['codigo_decis', 'nome', 'email', 'email_notificacao', 'email_notificacao_informado']);
+  }
+
+  function persistirFiltrosSalvos(proximos: FiltroFinanceiroSalvo[]) {
+    setFiltrosSalvos(proximos);
+    window.localStorage.setItem(CHAVE_FILTROS_FINANCEIRO_RECEBER_BI, JSON.stringify(proximos));
+  }
+
+  function salvarFiltroAtual() {
+    const nome = nomeFiltroSalvo.trim();
+    if (!nome) {
+      setErro('Informe um nome para salvar o filtro.');
+      return;
+    }
+    const filtroLimpo = Object.fromEntries(Object.entries(filtros).filter(([, valor]) => valor !== '' && valor !== undefined && valor !== null));
+    const existente = filtrosSalvos.find((item) => item.nome.toLowerCase() === nome.toLowerCase());
+    const proximo: FiltroFinanceiroSalvo = {
+      id: existente?.id ?? `${Date.now()}`,
+      nome,
+      filtros: filtroLimpo,
+      salvoEm: new Date().toISOString()
+    };
+    persistirFiltrosSalvos([proximo, ...filtrosSalvos.filter((item) => item.id !== proximo.id)]);
+    setFiltroSalvoSelecionado(proximo.id);
+    setErro('');
+  }
+
+  function aplicarFiltroSalvo(id: string) {
+    const salvo = filtrosSalvos.find((item) => item.id === id);
+    setFiltroSalvoSelecionado(id);
+    if (!salvo) return;
+    setFiltros(salvo.filtros);
+    setPainelFiltrosAberto(false);
+    carregar(montarFiltrosConsulta(salvo.filtros));
+  }
+
+  function excluirFiltroSalvo(id: string) {
+    persistirFiltrosSalvos(filtrosSalvos.filter((item) => item.id !== id));
+    if (filtroSalvoSelecionado === id) setFiltroSalvoSelecionado('');
+  }
+
+  return (
+    <section className="painelTabela biSubTela biFinanceiroReceber">
+      <header>
+        <div>
+          <span>Financeiro</span>
+          <h2>Contas a Receber</h2>
+          <p>Títulos importados do ERP para análise de inadimplência, vendedores, departamentos e e-mails de notificação.</p>
+        </div>
+        <div className="biHeaderAcoes">
+          <button className="ghost" type="button" onClick={() => setPainelFiltrosAberto(true)}><Filter size={15} />Filtros</button>
+          <button className="ghost" type="button" onClick={() => setPainelColunasAberto(true)}><Table2 size={15} />Colunas</button>
+          <button className="ghost" type="button" onClick={abrirVendedoresSemEmail}><UserCheck size={15} />Vendedores sem e-mail</button>
+          <button className="ghost biBotaoPequeno" type="button" onClick={exportarContasReceber} title="Exportar contas a receber para Excel"><Download size={14} />Excel</button>
+          <button className="primary" type="button" onClick={() => carregar()}><RefreshCw size={15} />Aplicar filtros</button>
+        </div>
+      </header>
+      {erro && <div className="alerta">{erro}</div>}
+      <div className="biResumoFinanceiro">
+        <article><span>Títulos total</span><strong>{formatarValorBi(resumo.quantidade_titulos)}</strong></article>
+        <article><span>Títulos a vencer</span><strong>{formatarValorBi(resumo.titulos_a_vencer)}</strong></article>
+        <article className="biResumoVencido"><span>Títulos vencidos</span><strong>{formatarValorBi(resumo.titulos_vencidos)}</strong></article>
+        <article><span>Clientes</span><strong>{formatarValorBi(resumo.quantidade_clientes)}</strong></article>
+        <article><span>Vendedores</span><strong>{formatarValorBi(resumo.quantidade_vendedores)}</strong></article>
+        <article><span>Valor total</span><strong>{formatarValorBi(resumo.valor_aberto, true)}</strong></article>
+        <article><span>Valor a vencer</span><strong>{formatarValorBi(resumo.valor_a_vencer, true)}</strong></article>
+        <article className="biResumoVencido"><span>Valor vencido</span><strong>{formatarValorBi(resumo.valor_vencido, true)}</strong></article>
+      </div>
+      <div className="biAtualizacaoLinha">Última atualização dos dados: <strong>{formatarDataHoraBi(resumo.ultima_atualizacao)}</strong></div>
+      <div className="biAbasFinanceiro">
+        <button type="button" className={abaFinanceiro === 'dados' ? 'ativo' : ''} onClick={() => setAbaFinanceiro('dados')}>Dados</button>
+        <button type="button" className={abaFinanceiro === 'grafico' ? 'ativo' : ''} onClick={() => setAbaFinanceiro('grafico')}>Gráfico</button>
+      </div>
+      {painelFiltrosAberto && (
+        <div className="biFiltroOverlay" role="dialog" aria-modal="true" aria-label="Filtros de contas a receber" onMouseDown={(evento) => { if (evento.target === evento.currentTarget) setPainelFiltrosAberto(false); }}>
+          <aside className="biFiltroLateral">
+            <header>
+              <div>
+                <span>Financeiro</span>
+                <h3>Filtros</h3>
+              </div>
+              <button type="button" onClick={() => setPainelFiltrosAberto(false)} title="Fechar"><X size={18} /></button>
+            </header>
+            <div className="biFiltrosCorpo">
+              <div className="biFiltrosSalvosBox">
+              <label>
+                <span>Filtros salvos</span>
+                <select value={filtroSalvoSelecionado} onChange={(evento) => setFiltroSalvoSelecionado(evento.target.value)}>
+                  <option value="">Selecione um filtro salvo</option>
+                  {filtrosSalvos.map((item) => <option key={item.id} value={item.id}>{item.nome}</option>)}
+                </select>
+              </label>
+              <div className="biFiltrosSalvosAcoes">
+                <button className="ghost" type="button" disabled={!filtroSalvoSelecionado} onClick={() => aplicarFiltroSalvo(filtroSalvoSelecionado)}>Aplicar salvo</button>
+                <button className="ghost" type="button" disabled={!filtroSalvoSelecionado} onClick={() => excluirFiltroSalvo(filtroSalvoSelecionado)}>Excluir</button>
+              </div>
+              <label>
+                <span>Nome para salvar</span>
+                <input value={nomeFiltroSalvo} onChange={(evento) => setNomeFiltroSalvo(evento.target.value)} placeholder="Ex.: Vencidos acima de R$ 5.000" />
+              </label>
+              <button className="primary" type="button" onClick={salvarFiltroAtual}><Save size={15} />Salvar filtro atual</button>
+              </div>
+              <div className="biFiltrosFinanceiro">
+          <BiCampo rotulo="Cliente"><input value={String(filtros.cliente ?? '')} onChange={(e) => setFiltros({ ...filtros, cliente: e.target.value })} /></BiCampo>
+          <BiCampo rotulo="Filial"><input value={String(filtros.filial ?? '')} onChange={(e) => setFiltros({ ...filtros, filial: e.target.value })} /></BiCampo>
+          <BiCampo rotulo="Valor acima de"><input type="number" min={0} step="0.01" value={String(filtros.valor_acima_de ?? '')} onChange={(e) => setFiltros({ ...filtros, valor_acima_de: e.target.value })} /></BiCampo>
+          <BiCampo rotulo="Inadimplência"><select value={String(filtros.inadimplencia ?? 'TODOS')} onChange={(e) => setFiltros({ ...filtros, inadimplencia: e.target.value })}><option value="TODOS">Todos</option><option value="NAO_VENCIDOS">Somente os não vencidos</option><option value="VENCIDOS_30">Vencidos nos últimos 30 dias</option><option value="VENCIDOS_90">Vencidos nos últimos 90 dias</option><option value="VENCIDOS_ANO">Vencidos no ano</option><option value="VENCIDOS">Todos os vencidos</option></select></BiCampo>
+          <BiCampo rotulo="Dias de carência"><input type="number" min={0} value={Number(filtros.dias_carencia_vencimento ?? 0)} onChange={(e) => setFiltros({ ...filtros, dias_carencia_vencimento: Number(e.target.value) })} /></BiCampo>
+          <BiCampo rotulo="Data abertura inicial"><input type="date" value={String(filtros.data_abertura_inicial ?? '')} onChange={(e) => setFiltros({ ...filtros, data_abertura_inicial: e.target.value })} /></BiCampo>
+          <BiCampo rotulo="Data abertura final"><input type="date" value={String(filtros.data_abertura_final ?? '')} onChange={(e) => setFiltros({ ...filtros, data_abertura_final: e.target.value })} /></BiCampo>
+          <BiCampo rotulo="Vencimento inicial"><input type="date" value={String(filtros.data_vencimento_inicial ?? '')} onChange={(e) => setFiltros({ ...filtros, data_vencimento_inicial: e.target.value })} /></BiCampo>
+          <BiCampo rotulo="Vencimento final"><input type="date" value={String(filtros.data_vencimento_final ?? '')} onChange={(e) => setFiltros({ ...filtros, data_vencimento_final: e.target.value })} /></BiCampo>
+          <BiFiltroBuscaMultipla
+            rotulo="Vendedores"
+            placeholder="Buscar por nome ou código do vendedor..."
+            itens={opcoesVendedores}
+            valores={vendedoresSelecionados}
+            busca={buscaVendedorFiltro}
+            onBusca={setBuscaVendedorFiltro}
+            onChange={(valores) => setFiltros({ ...filtros, vendedores_ids: valores.join(',') })}
+          />
+          <BiFiltroBuscaMultipla
+            rotulo="Departamentos"
+            placeholder="Buscar por nome, código ou filial..."
+            itens={opcoesDepartamentos}
+            valores={departamentosSelecionados}
+            busca={buscaDepartamentoFiltro}
+            onBusca={setBuscaDepartamentoFiltro}
+            onChange={(valores) => setFiltros({ ...filtros, departamentos_ids: valores.join(',') })}
+          />
+          <BiFiltroBuscaMultipla
+            rotulo="Portadores"
+            placeholder="Buscar portador..."
+            itens={opcoesPortadores}
+            valores={portadoresSelecionados}
+            busca={buscaPortadorFiltro}
+            onBusca={setBuscaPortadorFiltro}
+            onChange={(valores) => setFiltros({ ...filtros, portadores: valores.join(',') })}
+          />
+          <label className="biCheck"><input type="checkbox" checked={String(filtros.sem_vendedor_encontrado ?? '') === 'true'} onChange={(e) => setFiltros({ ...filtros, sem_vendedor_encontrado: e.target.checked ? 'true' : '' })} />Sem vendedor encontrado</label>
+              </div>
+            </div>
+            <footer>
+              <button className="ghost" type="button" onClick={() => setFiltros({ inadimplencia: 'TODOS', dias_carencia_vencimento: 0, limite: 100 })}>Limpar filtros</button>
+              <button className="primary" type="button" onClick={() => { setPainelFiltrosAberto(false); carregar(); }}>Aplicar filtros</button>
+            </footer>
+          </aside>
+        </div>
+      )}
+      {painelColunasAberto && (
+        <div className="biFiltroOverlay" role="dialog" aria-modal="true" aria-label="Colunas de contas a receber" onMouseDown={(evento) => { if (evento.target === evento.currentTarget) setPainelColunasAberto(false); }}>
+          <aside className="biFiltroLateral biColunasLateral">
+            <header>
+              <div>
+                <span>Grade</span>
+                <h3>Colunas</h3>
+              </div>
+              <button type="button" onClick={() => setPainelColunasAberto(false)} title="Fechar"><X size={18} /></button>
+            </header>
+            <div className="biColunasLista">
+              <div className="biColunasAcoes">
+                <button className="ghost" type="button" onClick={() => setColunasOcultas([])}>Mostrar todas</button>
+                <button className="ghost" type="button" onClick={() => setColunasOcultas(colunasFinanceiro.filter((coluna) => !['duplicata', 'nome_cliente', 'vendedor', 'data_vencimento', 'valor_aberto'].includes(coluna)))}>Essenciais</button>
+              </div>
+              {colunasFinanceiro.map((coluna) => (
+                <label key={coluna} className="biColunaOpcao">
+                  <input
+                    type="checkbox"
+                    checked={!colunasOcultas.includes(coluna)}
+                    onChange={(evento) => setColunasOcultas((atuais) => evento.target.checked ? atuais.filter((item) => item !== coluna) : Array.from(new Set([...atuais, coluna])))}
+                  />
+                  <span>{rotuloCampoBi(coluna)}</span>
+                </label>
+              ))}
+            </div>
+            <footer>
+              <button className="ghost" type="button" onClick={() => setPainelColunasAberto(false)}>Cancelar</button>
+              <button className="primary" type="button" onClick={() => setPainelColunasAberto(false)}>Aplicar</button>
+            </footer>
+          </aside>
+        </div>
+      )}
+      {abaFinanceiro === 'grafico' && (
+        <div className="biGraficosFinanceiro">
+          <div className="biGraficoVendedores">
+            <header>
+              <div>
+                <span>Valor por vendedor</span>
+                <strong>Em aberto x vencido</strong>
+              </div>
+            </header>
+            <div>
+              {graficoValorPorVendedor.map((item) => {
+                const total = Math.max(1, Number(item.valor_a_vencer ?? 0) + Number(item.valor_vencido ?? 0));
+                const larguraAberto = Math.max(0, (Number(item.valor_a_vencer ?? 0) / total) * 100);
+                const larguraVencido = Math.max(0, (Number(item.valor_vencido ?? 0) / total) * 100);
+                const percentualTotal = (Number(item.valor_aberto ?? 0) / totalGraficoVendedor) * 100;
+                return (
+                  <article key={String(item.vendedor)}>
+                    <span>{String(item.vendedor)} • {percentualTotal.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</span>
+                    <div className="biBarraVendedor">
+                      <i style={{ width: `${larguraAberto}%` }} title="A vencer" />
+                      <b style={{ width: `${larguraVencido}%` }} title="Vencido" />
+                    </div>
+                    <small><em>A vencer {formatarValorBi(item.valor_a_vencer, true)}</em><strong>Vencido {formatarValorBi(item.valor_vencido, true)}</strong></small>
+                  </article>
+                );
+              })}
+              {graficoValorPorVendedor.length === 0 && <p>Nenhum valor em aberto para montar o gráfico.</p>}
+            </div>
+          </div>
+          <div className="biGraficoVendedores">
+            <header>
+              <div>
+                <span>Inadimplência</span>
+                <strong>Valor por fase</strong>
+              </div>
+            </header>
+            <div>
+              {graficoInadimplencia.map((item) => {
+                const maiorValor = Math.max(1, ...graficoInadimplencia.map((fase) => Number(fase.valor_aberto ?? 0)));
+                const largura = Math.max(2, (Number(item.valor_aberto ?? 0) / maiorValor) * 100);
+                const percentualTotal = (Number(item.valor_aberto ?? 0) / totalGraficoInadimplencia) * 100;
+                return (
+                  <article key={String(item.fase)}>
+                    <span>{String(item.fase)} • {percentualTotal.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</span>
+                    <div className="biBarraInadimplencia"><i style={{ width: `${largura}%` }} /></div>
+                    <small><em>{formatarValorBi(item.valor_aberto, true)}</em><strong>{formatarValorBi(item.quantidade_titulos)} título(s)</strong></small>
+                  </article>
+                );
+              })}
+              {graficoInadimplencia.length === 0 && <p>Nenhuma fase de inadimplência para montar o gráfico.</p>}
+            </div>
+          </div>
+          <div className="biGraficoVendedores">
+            <header>
+              <div>
+                <span>Parceiro</span>
+                <strong>Em aberto x vencido</strong>
+              </div>
+            </header>
+            <div>
+              {graficoVencidoPorParceiro.map((item) => {
+                const total = Math.max(1, Number(item.valor_a_vencer ?? 0) + Number(item.valor_vencido ?? 0));
+                const larguraAberto = Math.max(0, (Number(item.valor_a_vencer ?? 0) / total) * 100);
+                const larguraVencido = Math.max(0, (Number(item.valor_vencido ?? 0) / total) * 100);
+                const percentualTotal = (Number(item.valor_aberto ?? 0) / totalGraficoParceiro) * 100;
+                return (
+                  <article key={String(item.parceiro)}>
+                    <span>{String(item.parceiro)} • {percentualTotal.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</span>
+                    <div className="biBarraVendedor">
+                      <i style={{ width: `${larguraAberto}%` }} title="A vencer" />
+                      <b style={{ width: `${larguraVencido}%` }} title="Vencido" />
+                    </div>
+                    <small><em>A vencer {formatarValorBi(item.valor_a_vencer, true)}</em><strong>Vencido {formatarValorBi(item.valor_vencido, true)}</strong></small>
+                  </article>
+                );
+              })}
+              {graficoVencidoPorParceiro.length === 0 && <p>Nenhum valor por parceiro para montar o gráfico.</p>}
+            </div>
+          </div>
+          <div className="biGraficoVendedores">
+            <header>
+              <div>
+                <span>Portador</span>
+                <strong>Em aberto x vencido</strong>
+              </div>
+            </header>
+            <div>
+              {graficoValorPorPortador.map((item) => {
+                const total = Math.max(1, Number(item.valor_a_vencer ?? 0) + Number(item.valor_vencido ?? 0));
+                const larguraAberto = Math.max(0, (Number(item.valor_a_vencer ?? 0) / total) * 100);
+                const larguraVencido = Math.max(0, (Number(item.valor_vencido ?? 0) / total) * 100);
+                const percentualTotal = (Number(item.valor_aberto ?? 0) / totalGraficoPortador) * 100;
+                return (
+                  <article key={String(item.portador)}>
+                    <span>{String(item.portador)} • {percentualTotal.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</span>
+                    <div className="biBarraVendedor">
+                      <i style={{ width: `${larguraAberto}%` }} title="A vencer" />
+                      <b style={{ width: `${larguraVencido}%` }} title="Vencido" />
+                    </div>
+                    <small><em>A vencer {formatarValorBi(item.valor_a_vencer, true)}</em><strong>Vencido {formatarValorBi(item.valor_vencido, true)}</strong></small>
+                  </article>
+                );
+              })}
+              {graficoValorPorPortador.length === 0 && <p>Nenhum valor por portador para montar o gráfico.</p>}
+            </div>
+          </div>
+        </div>
+      )}
+      {abaFinanceiro === 'dados' && (
+        <>
+          <div className="biGridControles">
+            <span>{linhasOrdenadas.length} registro(s)</span>
+            <div className="biGradeRolagemAcoes">
+              <button className="ghost" type="button" onClick={() => rolarGradeFinanceiro('esquerda')}>← Colunas</button>
+              <button className="ghost" type="button" onClick={() => rolarGradeFinanceiro('direita')}>Colunas →</button>
+            </div>
+            <label>Linhas<select value={String(itensPagina)} onChange={(e) => alterarItensPaginaFinanceiro(e.target.value)}><option value="10">10</option><option value="50">50</option><option value="100">100</option><option value="TODOS">Todos</option></select></label>
+            {colunasOcultas.length > 0 && <button className="ghost" type="button" onClick={() => setColunasOcultas([])}>Mostrar todas as colunas</button>}
+          </div>
+          {itensPagina === 'TODOS' && (
+            <div className="biCargaProgressiva">
+              <div>
+                <span>Carregamento progressivo</span>
+                <strong>{formatarValorBi(linhas.length)} de {formatarValorBi(resumo.quantidade_titulos)} registro(s)</strong>
+              </div>
+              <progress value={Math.min(linhas.length, Number(resumo.quantidade_titulos ?? linhas.length))} max={Math.max(1, Number(resumo.quantidade_titulos ?? linhas.length))} />
+              <button className="ghost" type="button" disabled={carregandoMais || linhas.length >= Number(resumo.quantidade_titulos ?? 0)} onClick={carregarMaisReceber}>
+                {carregandoMais ? 'Carregando...' : 'Carregar mais'}
+              </button>
+            </div>
+          )}
+          <div className="biGradeFinanceiro" ref={gradeFinanceiroRef}>
+            <table>
+              <thead>
+                <tr>{colunasVisiveis.map((coluna) => (
+                  <th key={coluna} style={{ width: largurasColuna[coluna] ?? 150, minWidth: largurasColuna[coluna] ?? 150 }}>
+                    <div className="biGradeCabecalho">
+                      <button className="biGradeTitulo" type="button" onClick={() => alternarOrdenacao(coluna)} title="Ordenar coluna">
+                        {rotuloCampoBi(coluna)} {ordenacao.coluna === coluna ? (ordenacao.direcao === 'asc' ? '↑' : '↓') : ''}
+                      </button>
+                      <button className="biGradeOcultar" type="button" onClick={() => ocultarColuna(coluna)} title="Ocultar coluna">×</button>
+                    </div>
+                    <input value={filtrosColuna[coluna] ?? ''} onChange={(e) => { setFiltrosColuna({ ...filtrosColuna, [coluna]: e.target.value }); setPagina(1); }} placeholder="Filtrar" />
+                    <span className="biColunaResize" onMouseDown={(evento) => iniciarRedimensionamentoColuna(evento, coluna)} title="Arraste para redimensionar" />
+                  </th>
+                ))}</tr>
+              </thead>
+              <tbody>
+                {linhasPaginadas.map((linha, indice) => <tr key={`${String(linha.duplicata ?? '')}-${indice}`} onDoubleClick={() => setDetalheReceber(linha)} title="Duplo clique para abrir o detalhe">{colunasVisiveis.map((coluna) => <td key={coluna}>{formatarCelulaBi(coluna, linha[coluna])}</td>)}</tr>)}
+                {linhasPaginadas.length === 0 && <tr><td colSpan={colunasVisiveis.length}>Nenhum registro encontrado.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div className="biPaginacaoFinanceiro">
+            <button className="ghost" type="button" disabled={paginaAtual <= 1} onClick={() => setPagina(1)}>Primeira</button>
+            <button className="ghost" type="button" disabled={paginaAtual <= 1} onClick={() => setPagina((atual) => Math.max(1, atual - 1))}>Anterior</button>
+            <span>Página {paginaAtual} de {totalPaginas}</span>
+            <button className="ghost" type="button" disabled={paginaAtual >= totalPaginas} onClick={() => setPagina((atual) => Math.min(totalPaginas, atual + 1))}>Próxima</button>
+            <button className="ghost" type="button" disabled={paginaAtual >= totalPaginas} onClick={() => setPagina(totalPaginas)}>Última</button>
+          </div>
+        </>
+      )}
+      {detalheReceber && (
+        <div className="biDetalheOverlay biReceberDetalheOverlay" role="dialog" aria-modal="true" aria-label="Detalhe da duplicata" onMouseDown={(evento) => { if (evento.target === evento.currentTarget) setDetalheReceber(null); }}>
+          <section className="biDetalheModal biReceberDetalheModal">
+            <header>
+              <div>
+                <span>Contas a Receber</span>
+                <h3>Duplicata {String(detalheReceber.duplicata ?? '-')}</h3>
+                <p>{String(detalheReceber.nome_cliente ?? 'Cliente não informado')}</p>
+              </div>
+              <button type="button" onClick={() => setDetalheReceber(null)} title="Fechar"><X size={18} /></button>
+            </header>
+            <div className="biReceberDetalheResumo">
+              <article><span>Valor aberto</span><strong>{formatarValorBi(detalheReceber.valor_aberto, true)}</strong></article>
+              <article><span>Vencimento</span><strong>{formatarCelulaBi('data_vencimento', detalheReceber.data_vencimento)}</strong></article>
+              <article><span>Vendedor</span><strong>{String(detalheReceber.vendedor ?? detalheReceber.nome_vendedor1 ?? '-')}</strong></article>
+            </div>
+            <div className="biReceberDetalheLista">
+              {colunasFinanceiro.map((coluna) => (
+                <article key={coluna}>
+                  <span>{rotuloCampoBi(coluna)}</span>
+                  <strong>{formatarCelulaBi(coluna, detalheReceber[coluna])}</strong>
+                </article>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+      {modalEmailAberto && (
+        <div className="biDetalheOverlay biEmailOverlay" role="dialog" aria-modal="true" aria-label="Vendedores sem e-mail de notificação">
+          <section className="biDetalheModal biEmailModal">
+            <header>
+              <div>
+                <span>Contas a Receber</span>
+                <h3>Vendedores em aberto sem e-mail</h3>
+                <p>Ao salvar, o campo E-mail Notificação é atualizado no cadastro de Motorista/Pessoa.</p>
+              </div>
+              <div className="biHeaderAcoes">
+                <button className="ghost biBotaoPequeno" type="button" onClick={exportarVendedoresSemEmail} title="Exportar vendedores sem e-mail para Excel"><Download size={14} />Excel</button>
+                <button type="button" onClick={() => setModalEmailAberto(false)} title="Fechar"><X size={18} /></button>
+              </div>
+            </header>
+            <div className="biCadastroToolbar">
+              <Filter size={16} />
+              <input value={filtroVendedorEmail} onChange={(evento) => setFiltroVendedorEmail(evento.target.value)} placeholder="Filtrar por código ou nome..." />
+              <span>{vendedoresSemEmailFiltrados.length} de {vendedoresSemEmail.length} vendedor(es)</span>
+            </div>
+            <div className="biDetalheTabela">
+              <table>
+                <thead><tr><th><button type="button" onClick={() => setOrdenacaoVendedorEmail((atual) => ({ coluna: 'codigo_decis', direcao: atual.coluna === 'codigo_decis' && atual.direcao === 'asc' ? 'desc' : 'asc' }))}>Código {ordenacaoVendedorEmail.coluna === 'codigo_decis' ? (ordenacaoVendedorEmail.direcao === 'asc' ? '↑' : '↓') : ''}</button></th><th><button type="button" onClick={() => setOrdenacaoVendedorEmail((atual) => ({ coluna: 'nome', direcao: atual.coluna === 'nome' && atual.direcao === 'asc' ? 'desc' : 'asc' }))}>Vendedor {ordenacaoVendedorEmail.coluna === 'nome' ? (ordenacaoVendedorEmail.direcao === 'asc' ? '↑' : '↓') : ''}</button></th><th>E-mail notificação</th><th>Ações</th></tr></thead>
+                <tbody>
+                  {vendedoresSemEmailFiltrados.map((vendedor) => (
+                    <tr key={String(vendedor.id)}>
+                      <td>{String(vendedor.codigo_decis ?? '-')}</td>
+                      <td>{String(vendedor.nome ?? '-')}</td>
+                      <td><input value={emailsEdicao[String(vendedor.id)] ?? ''} placeholder="email@empresa.com.br;outro@empresa.com.br" onChange={(e) => setEmailsEdicao({ ...emailsEdicao, [String(vendedor.id)]: e.target.value })} /></td>
+                      <td><button className="primary" type="button" onClick={() => salvarEmailVendedor(Number(vendedor.id))}>Salvar</button></td>
+                    </tr>
+                  ))}
+                  {vendedoresSemEmailFiltrados.length === 0 && <tr><td colSpan={4}>Nenhum vendedor com contas em aberto sem e-mail.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function BiLogsExecucao() {
   const [linhas, setLinhas] = useState<RegistroGenerico[]>([]);
   useEffect(() => { listarLogsBi().then(setLinhas).catch(() => setLinhas([])); }, []);
@@ -2455,7 +3726,3 @@ export function BiTemplates() {
 export function BiSemPermissao({ descricao }: { descricao: string }) {
   return <EstadoBi titulo="Sem permissao" descricao={descricao} />;
 }
-
-
-
-

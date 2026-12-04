@@ -1,0 +1,247 @@
+.pimMatrizTabela .pimMatrizCelulaAcoes {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.pimMatrizTabela .pimMatrizCelulaAcoes > a,
+.pimMatrizTabela .pimMatrizCelulaAcoes > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid #c9dcdf;
+  border-radius: 3px;
+  background: transparent;
+  color: #17666b;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pimMatrizTabela .pimMatrizCelulaAcoes > :hover {
+  background: #e3f1ed;
+  border-color: #438a80;
+}
+
+.pimMatrizTabela .pimMatrizCelulaAcoes > :focus-visible {
+  outline: 2px solid #17666b;
+  outline-offset: 2px;
+}
+
+.pimMatrizModal.pimVinculoRapidoModal {
+  width: min(600px, 100%);
+  min-width: 0;
+  border-radius: 8px;
+  overflow-x: hidden;
+}
+
+.pimVinculoRapidoCampos {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.pimVinculoRapidoCampos select,
+.pimVinculoRapidoCampos input:not([type='checkbox']) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pimVinculoRapidoCampos select {
+  text-overflow: ellipsis;
+}
+
+.pimVinculoRapidoCampos > div,
+.pimVinculoRapidoCampos > label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pimVinculoRapidoCampos small {
+  color: #536575;
+}
+
+.pimVinculoRapidoValor {
+  max-height: 90px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: #f1f6f7;
+  padding: 8px;
+}
+
+.pimVinculoDestinos {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border: 1px solid #dce5eb;
+  border-radius: 4px;
+  padding: 8px;
+}
+
+.pimVinculoDestinos > div {
+  display: grid;
+  gap: 6px;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.pimVinculoDestinos > div > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pimVinculoDestinos input[type='checkbox'] {
+  width: 14px;
+  min-width: 14px;
+  height: 14px;
+  margin: 3px 0;
+}
+
+.pimVinculoDestinos label span {
+  overflow-wrap: anywhere;
+}
+
+.pimVinculoDestinos label small {
+  display: block;
+}
+
+.pimMatrizTela .pimFiltroAtributosMatriz {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #dce5eb;
+  background: #f8fafc;
+}
+
+.pimFiltroAtributosMatriz label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.pimFiltroAtributosMatriz input {
+  width: 100%;
+  min-width: 0;
+}
+
+.pimFiltroAtributosMatriz > span {
+  align-self: center;
+  color: #536575;
+  font-size: 0.8rem;
+}
+
+.pimMatrizTela.pimMatrizTelaExpandida {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  width: auto;
+  height: 100dvh;
+  margin: 0;
+  border-radius: 0;
+  background: #fff;
+  overflow: hidden;
+}
+
+.pimMatrizTelaExpandida > .pimMatrizTopoTela,
+.pimMatrizTelaExpandida > .pimMatrizFeedback {
+  flex: 0 0 auto;
+}
+
+.pimMatrizTelaExpandida > .pimMatrizTopoTela {
+  padding: 12px 20px;
+}
+
+.pimMatrizTelaExpandida > .pimMatrizTopoTela > div:first-child > span,
+.pimMatrizTelaExpandida > .pimMatrizTopoTela > div:first-child > p {
+  display: none;
+}
+
+.pimMatrizTelaExpandida > .pimMatrizShell {
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  overflow: hidden;
+  padding: 0;
+}
+
+.pimMatrizTelaExpandida .pimMatrizLateralExpandida {
+  display: none;
+}
+
+.pimMatrizTelaExpandida .pimMatrizPrincipal {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.pimMatrizTelaExpandida .pimMatrizCabecalhoProduto {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 16px 20px;
+}
+
+.pimMatrizTelaExpandida .pimMatrizTabelaWrap {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+}
+
+@media (max-width: 700px) {
+  .pimMatrizTelaExpandida .pimMatrizPrincipal {
+    overflow: auto;
+  }
+
+  .pimMatrizTelaExpandida .pimMatrizTabelaWrap {
+    flex: 1 0 240px;
+  }
+}
+
+.pimValorPrioridadeERP {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.pimValorPrioridadeERP > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pimMatrizTela .pimValorPrioridadeERP > input[type="checkbox"] {
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+  min-height: 0;
+  margin: 3px 0 0;
+  padding: 0;
+  cursor: pointer;
+  accent-color: #15803d;
+}

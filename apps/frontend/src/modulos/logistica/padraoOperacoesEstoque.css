@@ -1,0 +1,52 @@
+.padraoOperacoesEstoque .wmsLeituraFisica {
+  display: block;
+  min-width: 0;
+}
+
+.padraoOperacoesEstoque .apCabecalho + .apPainel {
+  margin-top: 18px;
+}
+
+.padraoOperacoesEstoque .comprasCampo select {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #bcd4df;
+  border-radius: 10px;
+  padding: .6rem .75rem;
+  color: #18364b;
+  background: #fff;
+  font: inherit;
+}
+
+.padraoOperacoesEstoque .comprasCampo input:focus-visible,
+.padraoOperacoesEstoque .comprasCampo select:focus-visible {
+  outline: 2px solid #147b5f;
+  outline-offset: 2px;
+}
+
+.padraoOperacoesEstoque .identificacaoResumo {
+  margin-bottom: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.padraoOperacoesEstoque .apEtapas.comprasEtapas {
+  gap: 1rem;
+}
+
+.padraoOperacoesEstoque .apPainel > .ghost {
+  margin-top: .75rem;
+}
+
+.padraoOperacoesEstoque .wmsBuscaVazia {
+  margin: 0;
+  padding: 1.5rem;
+  border: 1px solid #d7e4e9;
+  border-radius: 17px;
+  background: #fff;
+}
+
+@media (max-width: 600px) {
+  .padraoOperacoesEstoque .apEtapas.comprasEtapas {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

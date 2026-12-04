@@ -19,6 +19,8 @@ export type TransportadoraCadastro = {
   prazo_resposta_obrigatorio?: boolean;
   solicita_numero_cotacao?: boolean;
   escolher_automaticamente_se_pedido?: boolean;
+  possui_deducao_redespacho?: boolean;
+  valor_deducao_redespacho?: number;
   apresenta_lista_produtos?: boolean;
   observacoes?: string | null;
   ativa?: boolean;
@@ -43,7 +45,9 @@ export async function listarTransportadoras() {
   await consultar(
     `ALTER TABLE transportadoras
       ADD COLUMN IF NOT EXISTS solicita_numero_cotacao BOOLEAN NOT NULL DEFAULT FALSE,
-      ADD COLUMN IF NOT EXISTS escolher_automaticamente_se_pedido BOOLEAN NOT NULL DEFAULT FALSE`
+      ADD COLUMN IF NOT EXISTS escolher_automaticamente_se_pedido BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS possui_deducao_redespacho BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS valor_deducao_redespacho NUMERIC(18, 4) NOT NULL DEFAULT 0`
   );
 
   return consultar(
@@ -67,14 +71,27 @@ export async function listarTransportadoras() {
       t.prazo_resposta_obrigatorio,
       t.solicita_numero_cotacao,
       t.escolher_automaticamente_se_pedido,
+      t.possui_deducao_redespacho,
+      t.valor_deducao_redespacho,
       t.apresenta_lista_produtos,
       t.ativa,
+      COALESCE(pa.portal_acesso_ativo, FALSE) AS portal_acesso_ativo,
+      pa.portal_email,
+      pa.ultimo_acesso_em AS portal_ultimo_acesso_em,
       COUNT(te.empresa_id) AS empresas_vinculadas
     FROM transportadoras t
     LEFT JOIN transportadoras_empresas te ON te.transportadora_id = t.id
       AND te.ativa = TRUE
+    LEFT JOIN LATERAL (
+      SELECT
+        BOOL_OR(a.ativo) AS portal_acesso_ativo,
+        STRING_AGG(a.email, '; ' ORDER BY a.email) FILTER (WHERE a.ativo) AS portal_email,
+        MAX(a.ultimo_acesso_em) AS ultimo_acesso_em
+      FROM transportadoras_acessos a
+      WHERE a.transportadora_id = t.id
+    ) pa ON TRUE
     WHERE t.excluido = FALSE
-    GROUP BY t.id
+    GROUP BY t.id, pa.portal_acesso_ativo, pa.portal_email, pa.ultimo_acesso_em
     ORDER BY t.nome_fantasia ASC, t.razao_social ASC`
   );
 }
@@ -82,8 +99,17 @@ export async function listarTransportadoras() {
 export async function salvarTransportadora(dados: TransportadoraCadastro, usuarioId: number) {
   await consultar(
     `ALTER TABLE transportadoras
-      ADD COLUMN IF NOT EXISTS escolher_automaticamente_se_pedido BOOLEAN NOT NULL DEFAULT FALSE`
+      ADD COLUMN IF NOT EXISTS escolher_automaticamente_se_pedido BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS possui_deducao_redespacho BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS valor_deducao_redespacho NUMERIC(18, 4) NOT NULL DEFAULT 0`
   );
+
+  const valorDeducaoRedespacho = dados.possui_deducao_redespacho
+    ? Number(dados.valor_deducao_redespacho ?? 0)
+    : 0;
+  if (!Number.isFinite(valorDeducaoRedespacho) || valorDeducaoRedespacho < 0) {
+    throw new Error('Informe um valor valido para a deducao de redespacho.');
+  }
 
   const transportadora = await consultarUm<{ id: number }>(
     `INSERT INTO transportadoras (
@@ -105,12 +131,14 @@ export async function salvarTransportadora(dados: TransportadoraCadastro, usuari
       prazo_resposta_obrigatorio,
       solicita_numero_cotacao,
       escolher_automaticamente_se_pedido,
+      possui_deducao_redespacho,
+      valor_deducao_redespacho,
       apresenta_lista_produtos,
       observacoes,
       ativa,
       criado_por_usuario_id
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, TRUE), COALESCE($9, TRUE), COALESCE($10, TRUE), COALESCE($11, TRUE), COALESCE($12, TRUE), COALESCE($13, 24), COALESCE($14, TRUE), COALESCE($15, FALSE), COALESCE($16, FALSE), COALESCE($17, FALSE), COALESCE($18, FALSE), COALESCE($19, TRUE), $20, COALESCE($21, TRUE), $22)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, TRUE), COALESCE($9, TRUE), COALESCE($10, TRUE), COALESCE($11, TRUE), COALESCE($12, TRUE), COALESCE($13, 24), COALESCE($14, TRUE), COALESCE($15, FALSE), COALESCE($16, FALSE), COALESCE($17, FALSE), COALESCE($18, FALSE), COALESCE($19, FALSE), $20, COALESCE($21, TRUE), $22, COALESCE($23, TRUE), $24)
     ON CONFLICT (codigo_interno) DO UPDATE SET
       razao_social = EXCLUDED.razao_social,
       nome_fantasia = EXCLUDED.nome_fantasia,
@@ -129,11 +157,13 @@ export async function salvarTransportadora(dados: TransportadoraCadastro, usuari
       prazo_resposta_obrigatorio = EXCLUDED.prazo_resposta_obrigatorio,
       solicita_numero_cotacao = EXCLUDED.solicita_numero_cotacao,
       escolher_automaticamente_se_pedido = EXCLUDED.escolher_automaticamente_se_pedido,
+      possui_deducao_redespacho = EXCLUDED.possui_deducao_redespacho,
+      valor_deducao_redespacho = EXCLUDED.valor_deducao_redespacho,
       apresenta_lista_produtos = EXCLUDED.apresenta_lista_produtos,
       observacoes = EXCLUDED.observacoes,
       ativa = EXCLUDED.ativa,
       alterado_em = NOW(),
-      alterado_por_usuario_id = $22
+      alterado_por_usuario_id = $24
     RETURNING id`,
     [
       dados.codigo_interno,
@@ -154,6 +184,8 @@ export async function salvarTransportadora(dados: TransportadoraCadastro, usuari
       dados.prazo_resposta_obrigatorio ?? false,
       dados.solicita_numero_cotacao ?? false,
       dados.escolher_automaticamente_se_pedido ?? false,
+      dados.possui_deducao_redespacho ?? false,
+      valorDeducaoRedespacho,
       dados.apresenta_lista_produtos ?? true,
       dados.observacoes ?? null,
       dados.ativa ?? true,

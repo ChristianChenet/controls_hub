@@ -143,11 +143,16 @@ async function garantirColunasOperacionaisCotacao() {
   await consultar(
     `ALTER TABLE transportadoras
       ADD COLUMN IF NOT EXISTS solicita_numero_cotacao BOOLEAN NOT NULL DEFAULT FALSE,
-      ADD COLUMN IF NOT EXISTS escolher_automaticamente_se_pedido BOOLEAN NOT NULL DEFAULT FALSE`
+      ADD COLUMN IF NOT EXISTS escolher_automaticamente_se_pedido BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS possui_deducao_redespacho BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS valor_deducao_redespacho NUMERIC(18, 4) NOT NULL DEFAULT 0`
   );
   await consultar(
     `ALTER TABLE cotacoes_frete_transportadoras
-      ADD COLUMN IF NOT EXISTS numero_cotacao_transportadora VARCHAR(120)`
+      ADD COLUMN IF NOT EXISTS numero_cotacao_transportadora VARCHAR(120),
+      ADD COLUMN IF NOT EXISTS valor_frete_transportadora NUMERIC(18, 2),
+      ADD COLUMN IF NOT EXISTS valor_redespacho NUMERIC(18, 2) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS valor_base_transportadora NUMERIC(18, 2)`
   );
 }
 
@@ -500,6 +505,9 @@ export type FiltrosDashboardCotacao = {
   cliente?: string;
   cidade?: string;
   uf?: string;
+  ufs?: string[];
+  departamento?: string;
+  departamentos?: string[];
   transportadora?: string;
   status?: string;
   valorPedidoMin?: number;
@@ -510,11 +518,40 @@ export type FiltrosDashboardCotacao = {
   comTrocaTransportadora?: boolean;
   comDivergenciaValor?: boolean;
   comDivergenciaPrazo?: boolean;
+  somenteComFreteCte?: boolean;
 };
 
 function normalizarFiltroFreteGratis(valor?: string | null) {
   const filtro = String(valor ?? '').trim().toUpperCase();
   return filtro === 'SIM' || filtro === 'NAO' ? filtro : null;
+}
+
+export async function listarOpcoesFiltrosDashboardCotacao(empresaId: number) {
+  const [ufs, departamentos] = await Promise.all([
+    consultar<{ valor: string }>(
+      `SELECT DISTINCT TRIM(uf_destino) AS valor
+       FROM cotacoes_frete
+       WHERE empresa_id = $1
+         AND COALESCE(excluido, FALSE) = FALSE
+         AND NULLIF(TRIM(uf_destino), '') IS NOT NULL
+       ORDER BY valor`,
+      [empresaId]
+    ),
+    consultar<{ valor: string }>(
+      `SELECT DISTINCT COALESCE(NULLIF(TRIM(departamento_nome), ''), NULLIF(TRIM(departamento_vendedor), '')) AS valor
+       FROM frota_pedidos_venda
+       WHERE empresa_id = $1
+         AND COALESCE(excluido, FALSE) = FALSE
+         AND COALESCE(NULLIF(TRIM(departamento_nome), ''), NULLIF(TRIM(departamento_vendedor), '')) IS NOT NULL
+       ORDER BY valor`,
+      [empresaId]
+    )
+  ]);
+
+  return {
+    ufs: ufs.map((item) => item.valor),
+    departamentos: departamentos.map((item) => item.valor)
+  };
 }
 
 async function normalizarSelecaoTransportadoraEscolhida(
@@ -566,6 +603,7 @@ export async function obterIndicadoresCotacao(empresaId: number, filtros: Filtro
       c.nome_destinatario AS cliente,
       c.cidade_destino AS cidade,
       c.uf_destino AS uf,
+      COALESCE(NULLIF(TRIM(pedido_venda.departamento_nome), ''), NULLIF(TRIM(pedido_venda.departamento_vendedor), ''), 'Não informado') AS departamento,
       c.cep_destino,
       c.criado_em AS data_cotacao,
       c.data_documento AS data_pedido,
@@ -612,6 +650,10 @@ export async function obterIndicadoresCotacao(empresaId: number, filtros: Filtro
     FROM cotacoes_frete c
     LEFT JOIN etapas_kanban e
       ON e.id = c.etapa_kanban_id
+    LEFT JOIN frota_pedidos_venda pedido_venda
+      ON pedido_venda.empresa_id = c.empresa_id
+     AND TRIM(pedido_venda.pedido) = TRIM(COALESCE(NULLIF(c.numero_pedido, ''), c.numero_documento))
+     AND COALESCE(pedido_venda.excluido, FALSE) = FALSE
     LEFT JOIN cotacoes_frete_motivos_prejuizo_logistico mpl
       ON mpl.empresa_id = c.empresa_id
      AND mpl.tipo_documento = c.tipo_documento
@@ -695,15 +737,17 @@ export async function obterIndicadoresCotacao(empresaId: number, filtros: Filtro
       AND ($4::VARCHAR IS NULL OR c.vendedor_nome ILIKE $4)
       AND ($5::VARCHAR IS NULL OR c.nome_destinatario ILIKE $5)
       AND ($6::VARCHAR IS NULL OR c.cidade_destino ILIKE $6)
-      AND ($7::VARCHAR IS NULL OR c.uf_destino = $7)
-      AND ($8::VARCHAR IS NULL OR c.status = $8)
-      AND ($9::NUMERIC IS NULL OR COALESCE(c.valor_mercadoria, 0) >= $9::NUMERIC)
-      AND ($10::NUMERIC IS NULL OR COALESCE(c.valor_mercadoria, 0) <= $10::NUMERIC)
+      AND ($7::VARCHAR[] IS NULL OR c.uf_destino = ANY($7::VARCHAR[]))
+      AND ($8::VARCHAR[] IS NULL OR COALESCE(NULLIF(TRIM(pedido_venda.departamento_nome), ''), NULLIF(TRIM(pedido_venda.departamento_vendedor), '')) = ANY($8::VARCHAR[]))
+      AND ($9::VARCHAR IS NULL OR c.status = $9)
+      AND ($10::NUMERIC IS NULL OR COALESCE(c.valor_mercadoria, 0) >= $10::NUMERIC)
+      AND ($11::NUMERIC IS NULL OR COALESCE(c.valor_mercadoria, 0) <= $11::NUMERIC)
       AND (
-        $11::VARCHAR IS NULL
-        OR ($11 = 'SIM' AND COALESCE(c.valor_frete_pedido, 0) <= 0)
-        OR ($11 = 'NAO' AND COALESCE(c.valor_frete_pedido, 0) > 0)
+        $12::VARCHAR IS NULL
+        OR ($12 = 'SIM' AND COALESCE(c.valor_frete_pedido, 0) <= 0)
+        OR ($12 = 'NAO' AND COALESCE(c.valor_frete_pedido, 0) > 0)
       )
+      AND ($13::BOOLEAN = FALSE OR COALESCE(cte.valorfrete_cte, 0) > 0)
     ORDER BY c.criado_em DESC NULLS LAST, c.data_documento DESC NULLS LAST, c.numero_documento DESC`,
     [
       empresaId,
@@ -712,11 +756,13 @@ export async function obterIndicadoresCotacao(empresaId: number, filtros: Filtro
       filtros.vendedor ? `%${filtros.vendedor}%` : null,
       filtros.cliente ? `%${filtros.cliente}%` : null,
       filtros.cidade ? `%${filtros.cidade}%` : null,
-      filtros.uf || null,
+      filtros.ufs?.length ? filtros.ufs : (filtros.uf ? [filtros.uf] : null),
+      filtros.departamentos?.length ? filtros.departamentos : (filtros.departamento ? [filtros.departamento] : null),
       filtros.status || null,
       filtros.valorPedidoMin ?? null,
       filtros.valorPedidoMax ?? null,
-      normalizarFiltroFreteGratis(filtros.freteGratis)
+      normalizarFiltroFreteGratis(filtros.freteGratis),
+      filtros.somenteComFreteCte ?? false
     ]
   );
 
@@ -1340,17 +1386,28 @@ export async function listarCotacoesFrete(empresaId: number, filtros: FiltrosCot
       c.numero_documento,
       c.numero_pedido,
       c.codigo_chave,
+      COALESCE(emp.nome_exibido, emp.nome_fantasia, emp.razao_social) AS emitente,
+      c.cnpj_emitente,
+      c.endereco_coleta,
+      c.cep_coleta,
+      c.cidade_coleta,
+      c.uf_coleta,
       c.lote_fluxo_logistico,
       c.data_documento,
       c.origem_comercial,
       c.situacao_pedido,
       c.status,
       c.nome_destinatario,
+      c.documento_destinatario,
+      c.endereco_destinatario,
+      c.cep_destino,
       c.cidade_destino,
       c.uf_destino,
+      c.destinatario_pessoa_fisica,
       c.valor_mercadoria,
       c.peso_real,
       c.volumes_total,
+      c.cubagem_total,
       COALESCE(c.prazo_informado_venda_dias, c.prazo_vendedor_dias) AS prazo_informado_venda_dias,
       c.prazo_final_dias,
       c.valor_frete_venda,
@@ -1367,6 +1424,7 @@ export async function listarCotacoesFrete(empresaId: number, filtros: FiltrosCot
       t.nome_fantasia AS transportadora_escolhida,
       COALESCE(outras.total_outras_cotacoes, 0) AS total_outras_cotacoes
     FROM cotacoes_frete c
+    LEFT JOIN empresas emp ON emp.id = c.empresa_id
     LEFT JOIN etapas_kanban e ON e.id = c.etapa_kanban_id
     LEFT JOIN transportadoras t ON t.id = c.transportadora_escolhida_id
     LEFT JOIN LATERAL (
@@ -1534,7 +1592,18 @@ export async function obterCotacaoFrete(empresaId: number, cotacaoId: string | n
       t.prazo_resposta_obrigatorio,
       t.solicita_numero_cotacao,
       t.apresenta_lista_produtos,
+      t.possui_deducao_redespacho,
+      t.valor_deducao_redespacho,
       cft.numero_cotacao_transportadora,
+      CASE WHEN COALESCE(cft.valor_redespacho, 0) > 0 THEN cft.valor_redespacho
+        WHEN t.possui_deducao_redespacho
+          THEN ROUND(COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0), 2)
+          ELSE 0 END AS valor_redespacho_calculado,
+      COALESCE(cft.valor_base_transportadora,
+        GREATEST(COALESCE(cft.valor_frete, 0) - CASE WHEN t.possui_deducao_redespacho
+          THEN ROUND(COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0), 2)
+          ELSE 0 END, 0)
+      ) AS valor_base_transportadora_calculado,
       ultimo_link.url_publica,
       ultimo_link.token_status,
       ultimo_link.status_envio,
@@ -1739,7 +1808,11 @@ export async function obterResumoPublicoPorToken(tokenHash: string) {
       c.transportadora_pedido_nome,
       propria.valor_frete AS valor_tabela_transportadora,
       propria.prazo_dias AS prazo_tabela_transportadora,
-      menor.valor_frete AS menor_frete_atual,
+      CASE WHEN t.possui_deducao_redespacho THEN GREATEST(
+        COALESCE(menor.valor_frete, 0) - ROUND(COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0), 2),
+        0
+      ) ELSE menor.valor_frete END AS menor_frete_atual,
+      menor.valor_frete AS menor_frete_integral,
       menor.prazo_dias AS menor_prazo_atual,
       t.nome_fantasia AS transportadora_nome,
       t.email AS transportadora_email,
@@ -1753,6 +1826,17 @@ export async function obterResumoPublicoPorToken(tokenHash: string) {
       t.prazo_resposta_obrigatorio,
       t.solicita_numero_cotacao,
       t.apresenta_lista_produtos,
+      t.possui_deducao_redespacho,
+      t.valor_deducao_redespacho,
+      ROUND(CASE WHEN t.possui_deducao_redespacho
+        THEN COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0)
+        ELSE 0 END, 2) AS valor_redespacho,
+      GREATEST(
+        COALESCE(propria.valor_frete, 0) - ROUND(CASE WHEN t.possui_deducao_redespacho
+          THEN COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0)
+          ELSE 0 END, 2),
+        0
+      ) AS valor_base_transportadora,
       e.nome_fantasia AS empresa_nome,
       e.nome_exibido AS empresa_nome_exibido,
       e.caminho_logo AS empresa_logo,
@@ -1971,18 +2055,45 @@ export async function marcarTransportadoraSolicitadaPorLink(dados: {
   return consultarUm(
     `UPDATE cotacoes_frete_transportadoras
     SET solicitada_por_link = TRUE,
-      resposta_obrigatoria_prazo = COALESCE($6, resposta_obrigatoria_prazo),
-      sla_limite_em = COALESCE($7, sla_limite_em),
+      valor_redespacho = CASE WHEN t.possui_deducao_redespacho
+        THEN ROUND(COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0), 2)
+        ELSE 0 END,
+      valor_base_transportadora = GREATEST(
+        COALESCE((
+          SELECT cft_auto.valor_frete
+          FROM cotacoes_frete_transportadoras cft_auto
+          WHERE cft_auto.empresa_id = cotacoes_frete_transportadoras.empresa_id
+            AND cft_auto.tipo_documento = cotacoes_frete_transportadoras.tipo_documento
+            AND cft_auto.numero_documento = cotacoes_frete_transportadoras.numero_documento
+            AND cft_auto.codigo_chave = cotacoes_frete_transportadoras.codigo_chave
+            AND cft_auto.transportadora_id = cotacoes_frete_transportadoras.transportadora_id
+            AND UPPER(COALESCE(cft_auto.origem_cotacao, '')) IN ('ERP', 'AUTOMATICA', 'BANCO')
+          ORDER BY CASE WHEN UPPER(COALESCE(cft_auto.origem_cotacao, '')) = 'AUTOMATICA' THEN 0 ELSE 1 END,
+            COALESCE(cft_auto.ranking_frete, 999999), cft_auto.valor_frete
+          LIMIT 1
+        ), cotacoes_frete_transportadoras.valor_frete, 0) - CASE WHEN t.possui_deducao_redespacho
+          THEN ROUND(COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0), 2)
+          ELSE 0 END,
+        0
+      ),
+      resposta_obrigatoria_prazo = COALESCE($6, cotacoes_frete_transportadoras.resposta_obrigatoria_prazo),
+      sla_limite_em = COALESCE($7, cotacoes_frete_transportadoras.sla_limite_em),
       status = CASE
-        WHEN status IN ('RESPONDIDA', 'SELECIONADA', 'ALTERADA_MANUALMENTE') THEN status
+        WHEN cotacoes_frete_transportadoras.status IN ('RESPONDIDA', 'SELECIONADA', 'ALTERADA_MANUALMENTE') THEN cotacoes_frete_transportadoras.status
         ELSE 'AGUARDANDO_RESPOSTA'
       END
-    WHERE empresa_id = $1
-      AND tipo_documento = $2
-      AND numero_documento = $3
-      AND codigo_chave = $4
-      AND transportadora_id = $5
-    RETURNING transportadora_id`,
+    FROM transportadoras t, cotacoes_frete c
+    WHERE cotacoes_frete_transportadoras.empresa_id = $1
+      AND cotacoes_frete_transportadoras.tipo_documento = $2
+      AND cotacoes_frete_transportadoras.numero_documento = $3
+      AND cotacoes_frete_transportadoras.codigo_chave = $4
+      AND cotacoes_frete_transportadoras.transportadora_id = $5
+      AND t.id = cotacoes_frete_transportadoras.transportadora_id
+      AND c.empresa_id = cotacoes_frete_transportadoras.empresa_id
+      AND c.tipo_documento = cotacoes_frete_transportadoras.tipo_documento
+      AND c.numero_documento = cotacoes_frete_transportadoras.numero_documento
+      AND c.codigo_chave = cotacoes_frete_transportadoras.codigo_chave
+    RETURNING cotacoes_frete_transportadoras.transportadora_id`,
     [
       cotacao.empresa_id,
       cotacao.tipo_documento,
@@ -2025,6 +2136,36 @@ export async function registrarRespostaTransportadora(dados: {
     return null;
   }
 
+  const composicao = await consultarUm<{ valor_redespacho: string; valor_base_transportadora: string }>(
+    `SELECT ROUND(CASE WHEN t.possui_deducao_redespacho
+      THEN COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0)
+      ELSE 0 END, 2) AS valor_redespacho,
+      GREATEST(COALESCE(automatica.valor_frete, 0) - ROUND(CASE WHEN t.possui_deducao_redespacho
+        THEN COALESCE(t.valor_deducao_redespacho, 0) * COALESCE(c.cubagem_total, 0)
+        ELSE 0 END, 2), 0) AS valor_base_transportadora
+    FROM cotacoes_frete c
+    INNER JOIN transportadoras t ON t.id = $5
+    LEFT JOIN LATERAL (
+      SELECT cft.valor_frete
+      FROM cotacoes_frete_transportadoras cft
+      WHERE cft.empresa_id = c.empresa_id AND cft.tipo_documento = c.tipo_documento
+        AND cft.numero_documento = c.numero_documento AND cft.codigo_chave = c.codigo_chave
+        AND cft.transportadora_id = t.id
+        AND UPPER(COALESCE(cft.origem_cotacao, '')) IN ('ERP', 'AUTOMATICA', 'BANCO')
+      ORDER BY CASE WHEN UPPER(COALESCE(cft.origem_cotacao, '')) = 'AUTOMATICA' THEN 0 ELSE 1 END,
+        COALESCE(cft.ranking_frete, 999999), cft.valor_frete
+      LIMIT 1
+    ) automatica ON TRUE
+    WHERE c.empresa_id = $1
+      AND c.tipo_documento = $2
+      AND c.numero_documento = $3
+      AND c.codigo_chave = $4`,
+    [cotacao.empresa_id, cotacao.tipo_documento, cotacao.numero_documento, cotacao.codigo_chave, dados.transportadoraId]
+  );
+  const valorRedespacho = Number(composicao?.valor_redespacho ?? 0);
+  const valorBaseTransportadora = Number(composicao?.valor_base_transportadora ?? 0);
+  const valorFreteTotal = Math.round((dados.valorFrete + valorRedespacho) * 100) / 100;
+
   await consultar(
     `INSERT INTO cotacoes_frete_transportadoras (
       empresa_id,
@@ -2033,6 +2174,9 @@ export async function registrarRespostaTransportadora(dados: {
       codigo_chave,
       transportadora_id,
       valor_frete,
+      valor_frete_transportadora,
+      valor_redespacho,
+      valor_base_transportadora,
       prazo_dias,
       prazo_origem,
       origem_cotacao,
@@ -2043,9 +2187,12 @@ export async function registrarRespostaTransportadora(dados: {
       cotada_em,
       respondida_em
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, 'LINK', 'EXTERNA', 'LINK_TRANSPORTADORA', NULLIF($8::TEXT, ''), NULLIF($9::TEXT, ''), 'RESPONDIDA', NOW(), NOW())
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'LINK', 'EXTERNA', 'LINK_TRANSPORTADORA', NULLIF($11::TEXT, ''), NULLIF($12::TEXT, ''), 'RESPONDIDA', NOW(), NOW())
     ON CONFLICT (empresa_id, tipo_documento, numero_documento, codigo_chave, transportadora_id, origem_cotacao) DO UPDATE SET
       valor_frete = EXCLUDED.valor_frete,
+      valor_frete_transportadora = EXCLUDED.valor_frete_transportadora,
+      valor_redespacho = EXCLUDED.valor_redespacho,
+      valor_base_transportadora = EXCLUDED.valor_base_transportadora,
       prazo_dias = EXCLUDED.prazo_dias,
       prazo_origem = EXCLUDED.prazo_origem,
       origem_detalhada = EXCLUDED.origem_detalhada,
@@ -2060,7 +2207,10 @@ export async function registrarRespostaTransportadora(dados: {
       cotacao.numero_documento,
       cotacao.codigo_chave,
       dados.transportadoraId,
+      valorFreteTotal,
       dados.valorFrete,
+      valorRedespacho,
+      valorBaseTransportadora,
       dados.prazoDias ?? null,
       dados.numeroCotacaoTransportadora ?? null,
       dados.observacao ?? null
@@ -2104,7 +2254,9 @@ export async function registrarRespostaTransportadora(dados: {
       cotacao.codigo_chave,
       JSON.stringify({
         transportadora_id: dados.transportadoraId,
-        valor_frete: dados.valorFrete,
+        valor_frete_transportadora: dados.valorFrete,
+        valor_redespacho: valorRedespacho,
+        valor_frete: valorFreteTotal,
         prazo_dias: dados.prazoDias ?? null,
         numero_cotacao_transportadora: dados.numeroCotacaoTransportadora ?? null,
         observacao: dados.observacao ?? null
@@ -2117,9 +2269,11 @@ export async function registrarRespostaTransportadora(dados: {
     transportadoraId: dados.transportadoraId,
     tipoEvento: 'RESPOSTA_LINK',
     titulo: 'Resposta da transportadora',
-    descricao: `Valor informado: ${dados.valorFrete}${dados.prazoDias ? `, prazo: ${dados.prazoDias} dias` : ''}${dados.numeroCotacaoTransportadora ? `, cotacao: ${dados.numeroCotacaoTransportadora}` : ''}.`,
+    descricao: `Valor informado: ${dados.valorFrete}, redespacho: ${valorRedespacho}, total analisado: ${valorFreteTotal}${dados.prazoDias ? `, prazo: ${dados.prazoDias} dias` : ''}${dados.numeroCotacaoTransportadora ? `, cotacao: ${dados.numeroCotacaoTransportadora}` : ''}.`,
     dadosEvento: {
-      valor_frete: dados.valorFrete,
+      valor_frete_transportadora: dados.valorFrete,
+      valor_redespacho: valorRedespacho,
+      valor_frete: valorFreteTotal,
       prazo_dias: dados.prazoDias ?? null,
       numero_cotacao_transportadora: dados.numeroCotacaoTransportadora ?? null,
       observacao: dados.observacao ?? null
@@ -2860,7 +3014,7 @@ export async function alterarValorFreteManual(dados: {
       prazo_dias = COALESCE($3, prazo_dias),
       prazo_origem = CASE WHEN $3 IS NULL THEN prazo_origem ELSE 'MANUAL' END,
       observacao = COALESCE($4, observacao),
-      origem_cotacao = 'MANUAL',
+      origem_detalhada = 'ALTERACAO_MANUAL_USUARIO',
       validada = TRUE,
       validada_por_usuario_id = $5,
       validada_em = NOW(),

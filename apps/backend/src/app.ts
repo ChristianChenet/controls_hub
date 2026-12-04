@@ -1,3 +1,4 @@
+import {gerarPdfEdiTransportadora} from './modulos/logistica/pdfEdiTransportadora.js';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
 import swagger from '@fastify/swagger';
@@ -5,7 +6,11 @@ import swaggerUi from '@fastify/swagger-ui';
 import Fastify from 'fastify';
 import { createHash, randomBytes } from 'node:crypto';
 import { Socket } from 'node:net';
+import { registrarRotasRevisaoCadastro } from './modulos/cadastro_produto_central/rotasRevisaoCadastro.js';
+import { registrarRotasWms } from './modulos/logistica/rotasWms.js';
 import { ambiente } from './configuracao/ambiente.js';
+import { registrarRotasAmazon } from './modulos/marketplace_amazon/rotasAmazon.js';
+import { registrarRotasMarketplace } from './modulos/marketplace_mercado_livre/rotasMarketplace.js';
 import { consultarUm } from './banco/conexao.js';
 import { falha, sucesso } from './http/respostas.js';
 import {
@@ -59,6 +64,13 @@ import {
   salvarTransportadora
 } from './modulos/cotacao_frete/repositorioCadastrosCotacao.js';
 import {
+  autenticarPortalTransportadora,
+  gerarAcessoPortalTransportadora,
+  listarCotacoesPortalTransportadora,
+  obterIdentidadePortalTransportadora,
+  registrarAcessoPortalTransportadora
+} from './modulos/cotacao_frete/repositorioPortalTransportadora.js';
+import {
   listarCotacoesFrete,
   listarItensPublicosPorToken,
   listarKanbanCotacao,
@@ -72,6 +84,7 @@ import {
   alterarValorFreteManual,
   obterCotacaoFrete,
   obterIndicadoresCotacao,
+  listarOpcoesFiltrosDashboardCotacao,
   obterResumoPublicoPorToken,
   marcarTransportadoraSolicitadaPorLink,
   registrarRespostaTransportadora,
@@ -151,6 +164,7 @@ import {
   vincularAssetsProdutos
 } from './modulos/cadastro_produto_central/repositorioCadastroProdutoCentral.js';
 import {
+  atualizarEmailNotificacaoVendedorBi,
   duplicarDashboardBi,
   exportarDashboardBi,
   excluirConsultaBi,
@@ -161,17 +175,23 @@ import {
   excluirWidgetBi,
   executarConsultaBi,
   executarWidgetBi,
+  garantirEstruturaAuxiliarBi,
   listarConsultasBi,
   listarDashboardsBi,
+  listarFinanceiroReceberBi,
+  listarOpcoesFiltrosFinanceiroReceberBi,
   listarFontesDadosBi,
   listarLogsBi,
+  listarVendedoresReceberSemEmailBi,
   listarTemplatesBi,
   obterDashboardBi,
+  obterMotoristaVinculadoUsuarioBi,
   importarDashboardBi,
   publicarDashboardBi,
   salvarConsultaBi,
   salvarDashboardBi,
   salvarFonteDadosBi,
+  salvarFiltrosDashboardBi,
   salvarPaginaBi,
   salvarPermissaoDashboardBi,
   salvarWidgetBi,
@@ -215,14 +235,285 @@ import {
   salvarMotivoSemPedidoFrota,
   salvarMotoristaFrota,
   gerarUsuarioMotoristaFrota,
+  gerarUsuarioMotoristaPessoaBi,
   salvarPedidoVendaFrota,
   salvarTipoDespesaFrota,
   salvarVeiculoFrota,
   validarApontamentosKmFrota,
   validarDespesasFrota
 } from './modulos/frota/repositorioFrota.js';
+import {
+  adicionarNotaCargaLogistica,
+  cancelarSolicitacaoMdfeLogistica,
+  encerrarSolicitacaoMdfeLogistica,
+  excluirCargaLogistica,
+  excluirEdiTransportadoraLogistica,
+  excluirPercursoUfLogistica,
+  finalizarCargaLogistica,
+  gerarMdfeLogistica,
+  adicionarNotaEdiTransportadoraLogistica,
+  gerarEdisTransportadoraLogistica,
+  listarEventosMdfeLogistica,
+  listarConfiguracoesLogistica,
+  listarCargasLogistica,
+  listarEdisTransportadoraLogistica,
+  listarMdfesLogistica,
+  listarNotasComCargaMdfeLogistica,
+  listarNotasLogistica,
+  listarPercursosUfLogistica,
+  listarProdutosNotaLogistica,
+  listarSolicitacoesMdfeParaEncerrarLogistica,
+  obterDamdfeLogistica,
+  obterCargaLogistica,
+  obterEdiTransportadoraLogistica,
+  obterMdfeLogistica,
+  obterRomaneioLogistica,
+  prepararGeracaoMdfeLogistica,
+  registrarAutorizacaoMdfeLogistica,
+  reabrirCargaLogistica,
+  removerNotaEdiTransportadoraLogistica,
+  removerNotaCargaLogistica,
+  removerNotaSolicitacaoMdfeLogistica,
+  salvarCargaLogistica,
+  salvarConfiguracoesLogistica,
+  salvarPercursoUfLogistica,
+  sincronizarEventosMdfeLogistica,
+  transmitirMdfeLogistica,
+  trocarTransportadoraNotasEdiLogistica
+} from './modulos/logistica/repositorioLogistica.js';
 import { exigirSuperadmin, obterUsuarioSessao } from './seguranca/sessao.js';
 import { enviarEmail, testarConfiguracaoEmail } from './servicos/email.js';
+
+function htmlSeguro(valor: unknown) {
+  return String(valor ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function somenteDigitosApp(valor: unknown) {
+  return String(valor ?? '').replace(/\D/g, '');
+}
+
+function dataHoraBrApp(valor: unknown) {
+  if (!valor) return '';
+  const data = new Date(String(valor));
+  if (Number.isNaN(data.getTime())) return String(valor);
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  }).format(data).replace(',', '');
+}
+
+function numeroBrApp(valor: unknown, casas = 2) {
+  const numero = Number(valor ?? 0);
+  return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas }).format(Number.isFinite(numero) ? numero : 0);
+}
+
+function formatarCnpjCpfApp(valor: unknown) {
+  const digitos = somenteDigitosApp(valor);
+  if (digitos.length === 14) return digitos.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+  if (digitos.length === 11) return digitos.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+  return String(valor ?? '');
+}
+
+function formatarCepApp(valor: unknown) {
+  const digitos = somenteDigitosApp(valor);
+  return digitos.length === 8 ? digitos.replace(/^(\d{2})(\d{3})(\d{3})$/, '$1.$2-$3') : String(valor ?? '');
+}
+
+const code128Patterns = [
+  '212222', '222122', '222221', '121223', '121322', '131222', '122213', '122312', '132212', '221213',
+  '221312', '231212', '112232', '122132', '122231', '113222', '123122', '123221', '223211', '221132',
+  '221231', '213212', '223112', '312131', '311222', '321122', '321221', '312212', '322112', '322211',
+  '212123', '212321', '232121', '111323', '131123', '131321', '112313', '132113', '132311', '211313',
+  '231113', '231311', '112133', '112331', '132131', '113123', '113321', '133121', '313121', '211331',
+  '231131', '213113', '213311', '213131', '311123', '311321', '331121', '312113', '312311', '332111',
+  '314111', '221411', '431111', '111224', '111422', '121124', '121421', '141122', '141221', '112214',
+  '112412', '122114', '122411', '142112', '142211', '241211', '221114', '413111', '241112', '134111',
+  '111242', '121142', '121241', '114212', '124112', '124211', '411212', '421112', '421211', '212141',
+  '214121', '412121', '111143', '111341', '131141', '114113', '114311', '411113', '411311', '113141',
+  '114131', '311141', '411131', '211412', '211214', '211232', '2331112'
+];
+
+function code128CSvgApp(valor: unknown) {
+  const digitos = somenteDigitosApp(valor);
+  if (!digitos || digitos.length % 2 !== 0) return '';
+  const valores = [105];
+  for (let indice = 0; indice < digitos.length; indice += 2) {
+    valores.push(Number(digitos.slice(indice, indice + 2)));
+  }
+  const checksum = valores.reduce((total, codigo, indice) => total + codigo * (indice === 0 ? 1 : indice), 0) % 103;
+  const codigos = [...valores, checksum, 106];
+  const larguraModulo = 1.45;
+  const altura = 62;
+  let x = 0;
+  const barras: string[] = [];
+  for (const codigo of codigos) {
+    const padrao = code128Patterns[codigo] ?? '';
+    for (let indice = 0; indice < padrao.length; indice += 1) {
+      const largura = Number(padrao[indice]) * larguraModulo;
+      if (indice % 2 === 0) barras.push(`<rect x="${x.toFixed(2)}" y="0" width="${largura.toFixed(2)}" height="${altura}" />`);
+      x += largura;
+    }
+  }
+  return `<svg class="barcodeSvg" viewBox="0 0 ${x.toFixed(2)} ${altura}" preserveAspectRatio="none" role="img" aria-label="Codigo de barras"><rect width="100%" height="100%" fill="#fff"/>${barras.join('')}</svg>`;
+}
+
+function montarDamdfeHtml(payload: { solicitacao: any; notas: any[]; configuracoes: any }) {
+  const { solicitacao, notas, configuracoes } = payload;
+  const ambiente = solicitacao.ambiente_transmissao === 'PRODUCAO' ? 'PRODUCAO' : 'HOMOLOGACAO';
+  const status = String(solicitacao.status_transmissao || solicitacao.situacao || '').toUpperCase();
+  const cancelado = status.includes('CANCEL');
+  const encerrado = status.includes('ENCERR');
+  const passouFiscalizacao = status.includes('FISCALIZACAO') || status.includes('FISCALIZAÇÃO') || status.includes('PASSOU');
+  const chave = somenteDigitosApp(solicitacao.chave_acesso);
+  const logoEmpresa = solicitacao.caminho_logo || '/brand/logo-s-novo.jpg';
+  const razaoSocial = configuracoes.emitenteRazaoSocial || solicitacao.razao_social || '';
+  const nomeFantasia = configuracoes.emitenteNomeFantasia || solicitacao.nome_fantasia || razaoSocial;
+  const cnpj = configuracoes.emitenteCnpj || solicitacao.cnpj || '';
+  const quantidadeNfe = notas.length;
+  const pesoTotal = notas.reduce((total, nota) => total + Number(nota.peso_total ?? 0), 0);
+  const valorTotal = notas.reduce((total, nota) => total + Number(nota.valor_total ?? 0), 0);
+  const dataEmissao = dataHoraBrApp(solicitacao.criado_em);
+  const protocolo = solicitacao.protocolo_autorizacao || 'Pendente';
+  const observacaoCancelamento = cancelado
+    ? `<div class="cancelamento"><b>Cancelamento:</b> ${htmlSeguro(dataHoraBrApp(solicitacao.data_hora_cancelamento || solicitacao.alterado_em))} &nbsp; <b>Protocolo:</b> ${htmlSeguro(solicitacao.protocolo_cancelamento || 'Nao informado')} &nbsp; <b>Motivo:</b> ${htmlSeguro(solicitacao.mensagem_transmissao || '')}</div>`
+    : '';
+  return `<main class="damdfePagina">
+    ${cancelado ? '<div class="marcaCancelado">CANCELADO</div>' : ''}
+    ${encerrado ? '<div class="marcaEncerrado">ENCERRADO</div>' : ''}
+    ${passouFiscalizacao && !cancelado && !encerrado ? '<div class="marcaFiscalizacao">PASSOU FISCALIZAÇÃO</div>' : ''}
+    <section class="emitenteBox">
+      <div class="logoBox"><img src="${htmlSeguro(logoEmpresa)}" alt="Logo da empresa"></div>
+      <div class="emitenteDados">
+        <h1>${htmlSeguro(nomeFantasia)}</h1>
+        <div class="linha"><b>CNPJ</b> ${htmlSeguro(formatarCnpjCpfApp(cnpj))}<b>IE</b> ${htmlSeguro(configuracoes.ieEmitente)}<b>RNTRC</b> ${htmlSeguro(solicitacao.rntrc || '')}</div>
+        <div><b>Razao Social</b> ${htmlSeguro(razaoSocial)}</div>
+        <div class="linha"><b>Logradouro</b> ${htmlSeguro(configuracoes.emitenteLogradouro)}<b>Nro</b> ${htmlSeguro(configuracoes.emitenteNumero)}</div>
+        <div class="linha"><b>Complemento</b> ${htmlSeguro(configuracoes.emitenteComplemento || '')}<b>Bairro</b> ${htmlSeguro(configuracoes.emitenteBairro)}</div>
+        <div class="linha"><b>Municipio</b> ${htmlSeguro(configuracoes.emitenteMunicipio)}<b>UF</b> ${htmlSeguro(configuracoes.emitenteUf)}<b>CEP</b> ${htmlSeguro(formatarCepApp(configuracoes.emitenteCep))}</div>
+      </div>
+    </section>
+    <section class="tituloDocumento"><b>DAMDFE</b><span>Documento Auxiliar de Manifesto Eletronico de Documentos Fiscais</span></section>
+    ${ambiente !== 'PRODUCAO' ? '<section class="homologacao">SEM VALOR FISCAL - AMBIENTE DE HOMOLOGACAO</section>' : ''}
+    ${observacaoCancelamento}
+    <section class="controleFiscal">
+      <div>CONTROLE DE FISCO</div>
+      ${code128CSvgApp(chave)}
+    </section>
+    <section class="chaveBox"><b>CHAVE DE ACESSO</b><span>${htmlSeguro(chave || 'Aguardando autorizacao')}</span></section>
+    <section class="protocoloBox"><b>PROTOCOLO DE AUTORIZACAO DE USO</b><span>${htmlSeguro(protocolo)}</span></section>
+    <section class="grade linhaFiscal">
+      <div><b>Modelo</b><span>58</span></div>
+      <div><b>Serie</b><span>${htmlSeguro(solicitacao.serie_mdfe || '')}</span></div>
+      <div><b>Numero</b><span>${htmlSeguro(solicitacao.numero_mdfe || '')}</span></div>
+      <div><b>Data e Hora de Emissao</b><span>${htmlSeguro(dataEmissao)}</span></div>
+      <div><b>UF Carreg.</b><span>${htmlSeguro(configuracoes.ufCarregamento)}</span></div>
+      <div><b>UF Descar.</b><span>${htmlSeguro(solicitacao.uf_destino || '')}</span></div>
+    </section>
+    <section class="subtitulo">Modal Rodoviario de Carga</section>
+    <section class="grade modalResumo">
+      <div><b>CIOT</b><span></span></div>
+      <div><b>Qtd. CT-e</b><span>0</span></div>
+      <div><b>Qtde. CTRC</b><span>0</span></div>
+      <div><b>Qnd. NF-e</b><span>${quantidadeNfe}</span></div>
+      <div><b>Qtd. NF</b><span>0</span></div>
+      <div><b>Peso Total</b><span>${numeroBrApp(pesoTotal, 2)}</span></div>
+      <div><b>Valor Total</b><span>R$ ${numeroBrApp(valorTotal, 2)}</span></div>
+    </section>
+    <section class="veiculoCondutor">
+      <div class="blocoVeiculo">
+        <div class="cabecalhoBloco">Veiculo</div>
+        <div class="grade">
+          <div><b>Placa</b><span>${htmlSeguro(solicitacao.placa || '')}</span></div>
+          <div><b>UF</b><span>${htmlSeguro(solicitacao.uf_licenciamento_mdfe || configuracoes.emitenteUf || '')}</span></div>
+          <div><b>RNTRC</b><span>${htmlSeguro(solicitacao.rntrc || '')}</span></div>
+        </div>
+      </div>
+      <div class="blocoCondutor">
+        <div class="cabecalhoBloco">Condutor</div>
+        <div class="grade">
+          <div><b>CPF</b><span>${htmlSeguro(formatarCnpjCpfApp(solicitacao.motorista_cpf || ''))}</span></div>
+          <div><b>Nome</b><span>${htmlSeguro(solicitacao.motorista_nome || '')}</span></div>
+        </div>
+      </div>
+    </section>
+    <section class="valePedagio">
+      <div class="cabecalhoBloco">Vale Pedagio</div>
+      <div class="grade">
+        <div><b>Responsavel CNPJ</b><span></span></div>
+        <div><b>Fornecedor CNPJ</b><span></span></div>
+        <div><b>No Comprovante</b><span></span></div>
+      </div>
+    </section>
+    <section class="notasBox">
+      <div class="cabecalhoBloco">Informacoes da composicao da carga</div>
+      <table><thead><tr><th>NF-e</th><th>Cliente</th><th>Chave NF-e</th></tr></thead><tbody>${notas.map((nota) => `<tr><td>${htmlSeguro(nota.numero)}</td><td>${htmlSeguro(nota.nome_cliente)}</td><td>${htmlSeguro(nota.chave_acesso)}</td></tr>`).join('')}</tbody></table>
+    </section>
+    <section class="observacao"><b>Observacao</b><p>${htmlSeguro(solicitacao.carga_observacao || '')}</p></section>
+  </main>`;
+}
+
+const estiloDamdfe = `<style>
+  *{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;margin:0;background:#fff;color:#111}button.printBtn{margin:10px 0 0 10px;padding:6px 12px}.damdfePagina{position:relative;width:200mm;min-height:285mm;margin:10mm auto;padding:5mm;border:2px solid #222;background:#fff;page-break-after:always;overflow:hidden}.emitenteBox{display:grid;grid-template-columns:45mm 1fr;gap:3mm;border:1px solid #222;padding:2mm}.logoBox{display:flex;align-items:center;justify-content:center;border-right:1px solid #222}.logoBox img{max-width:36mm;max-height:26mm;object-fit:contain}.emitenteDados h1{font-size:20px;margin:0 0 4px;text-align:left}.linha{display:flex;gap:12px;flex-wrap:wrap}b{font-weight:700}.emitenteDados div,.chaveBox,.protocoloBox{font-size:12px}.tituloDocumento{border:1px solid #222;margin-top:2mm;display:grid;grid-template-columns:32mm 1fr;align-items:center;font-size:16px}.tituloDocumento b{font-size:18px;padding:1.5mm 2mm;border-right:1px solid #222}.tituloDocumento span{padding:1.5mm 2mm}.homologacao{border:2px dashed #b91c1c;color:#b91c1c;font-size:20px;font-weight:900;text-align:center;margin-top:2mm;padding:2mm}.cancelamento{border:2px solid #b91c1c;color:#b91c1c;font-size:13px;font-weight:700;margin-top:2mm;padding:1.5mm}.controleFiscal{border:1px solid #222;margin-top:2mm;min-height:34mm;text-align:center;padding:1.5mm}.controleFiscal>div{font-size:13px;margin-bottom:1mm}.barcodeSvg{width:110mm;height:21mm;display:block;margin:1.5mm auto}.chaveBox,.protocoloBox{border:1px solid #222;border-top:0;padding:1mm 2mm}.chaveBox span{display:block;text-align:center;font-size:15px;letter-spacing:.05em}.protocoloBox span{display:block}.grade{display:grid}.linhaFiscal{grid-template-columns:18mm 18mm 32mm 1fr 23mm 23mm}.modalResumo{grid-template-columns:30mm 22mm 26mm 25mm 24mm 31mm 31mm}.grade>div{border:1px solid #222;border-top:0;min-height:8mm;padding:.8mm 2mm;min-width:0}.grade b{display:block;font-size:10px}.grade span{display:block;font-size:14px;white-space:normal;overflow-wrap:anywhere}.subtitulo,.cabecalhoBloco{border:1px solid #222;border-top:0;text-align:center;font-weight:700;padding:.8mm;font-size:13px}.veiculoCondutor{display:grid;grid-template-columns:1fr 1fr}.veiculoCondutor .grade{grid-template-columns:32mm 20mm 1fr}.blocoCondutor .grade{grid-template-columns:35mm 1fr}.valePedagio .grade{grid-template-columns:1fr 1fr 1fr}.notasBox table{width:100%;border-collapse:collapse;font-size:10px}.notasBox th,.notasBox td{border:1px solid #222;padding:1.2mm}.notasBox th{background:#e5e7eb}.observacao{border:1px solid #222;border-top:0;height:46mm;padding:1.5mm;overflow:hidden}.observacao p{font-size:11px;line-height:1.25;white-space:pre-wrap;margin:1mm 0 0}.marcaCancelado,.marcaEncerrado,.marcaFiscalizacao{position:absolute;left:15mm;right:15mm;top:120mm;text-align:center;transform:rotate(-28deg);font-size:52px;font-weight:900;z-index:2;pointer-events:none}.marcaCancelado{color:rgba(185,28,28,.2);border:5px solid rgba(185,28,28,.18)}.marcaEncerrado{color:rgba(21,128,61,.2);border:5px solid rgba(21,128,61,.18)}.marcaFiscalizacao{color:rgba(71,85,105,.22);border:5px solid rgba(71,85,105,.18)}@media print{button.printBtn{display:none}body{margin:0}.damdfePagina{width:198mm;min-height:0;height:286mm;margin:0 auto;padding:4mm;border-width:1px;page-break-after:always}.damdfePagina:last-of-type{page-break-after:auto}}
+</style>`;
+
+function montarEdiTransportadoraHtml(edi: any) {
+  const notas = Array.isArray(edi.notas) ? edi.notas : [];
+  const totalValor = notas.reduce((total: number, nota: any) => total + Number(nota.valor_total ?? 0), 0);
+  const totalVolumes = notas.reduce((total: number, nota: any) => total + Number(nota.quantidade_volumes ?? 0), 0);
+  const totalPeso = notas.reduce((total: number, nota: any) => total + Number(nota.peso_total ?? 0), 0);
+  const totalCubagem = notas.reduce((total: number, nota: any) => total + Number(nota.cubagem_total ?? 0), 0);
+  const codigo = String(edi.codigo_edi || edi.numero_edi || '').padStart(8, '0');
+  const logoEmpresa = edi.caminho_logo || '/brand/logo-s-novo.jpg';
+  return `<main class="ediPagina">
+    <header class="ediTopo">
+      <div class="ediLogo"><img src="${htmlSeguro(logoEmpresa)}" alt="Logo da empresa"></div>
+      <div>
+        <h1>${htmlSeguro(edi.empresa_nome_fantasia || edi.empresa_razao_social || '')}</h1>
+        <p>Transportadora: <b>${htmlSeguro(edi.transportadora_exibicao || edi.transportadora_nome || 'Nao informada')}</b></p>
+        <p>Documento: ${htmlSeguro(formatarCnpjCpfApp(edi.transportadora_documento || ''))}</p>
+      </div>
+      <div class="ediNumero">
+        <b>EDI</b>
+        <strong>${htmlSeguro(codigo)}</strong>
+        <span>${htmlSeguro(dataHoraBrApp(edi.criado_em))}</span>
+      </div>
+    </header>
+    <section class="ediBarcode">
+      ${code128CSvgApp(codigo)}
+      <span>Codigo de barras do EDI da transportadora</span>
+    </section>
+    <section class="ediResumo">
+      <article><small>Notas</small><strong>${notas.length}</strong></article>
+      <article><small>Valor</small><strong>R$ ${numeroBrApp(totalValor, 2)}</strong></article>
+      <article><small>Volumes</small><strong>${numeroBrApp(totalVolumes, 2)}</strong></article>
+      <article><small>Peso</small><strong>${numeroBrApp(totalPeso, 2)}</strong></article>
+      <article><small>MT3</small><strong>${numeroBrApp(totalCubagem, 3)}</strong></article>
+    </section>
+    <table class="ediNotas">
+      <thead><tr><th>Nota Fiscal</th><th>Cliente</th><th>Cidade - UF</th><th>Pedido</th><th>Chave NF-e</th><th>Valor</th><th>Volumes</th><th>Peso</th><th>MT3</th></tr></thead>
+      <tbody>${notas.map((nota: any) => `<tr><td>${htmlSeguro(nota.numero)}</td><td>${htmlSeguro(nota.nome_cliente)}</td><td>${htmlSeguro(`${nota.cidade_destino || ''} - ${nota.uf_destino || ''}`)}</td><td>${htmlSeguro(nota.numero_pedido || '')}</td><td class="ediChave">${htmlSeguro(nota.chave_acesso || '')}</td><td class="ediValor">R$ ${numeroBrApp(nota.valor_total, 2)}</td><td>${numeroBrApp(nota.quantidade_volumes, 2)}</td><td>${numeroBrApp(nota.peso_total, 2)}</td><td>${numeroBrApp(nota.cubagem_total, 3)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="5">Totais</td><td class="ediValor">R$ ${numeroBrApp(totalValor, 2)}</td><td>${numeroBrApp(totalVolumes, 2)}</td><td>${numeroBrApp(totalPeso, 2)}</td><td>${numeroBrApp(totalCubagem, 3)}</td></tr></tfoot>
+    </table>
+    <footer class="ediAssinaturas">
+      <div><span></span><b>Empresa</b><small>${htmlSeguro(edi.empresa_razao_social || edi.empresa_nome_fantasia || '')}<br>CNPJ: ${htmlSeguro(formatarCnpjCpfApp(edi.empresa_cnpj || ''))}</small></div>
+      <div><span></span><b>Responsavel</b><small>Nome da transportadora</small></div>
+    </footer>
+  </main>`;
+}
+
+const estiloEdiTransportadora = `<style>
+  *{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;color:#111;background:#fff;margin:0}button.printBtn{margin:10px;padding:6px 12px}.ediPagina{width:200mm;min-height:285mm;margin:8mm auto;padding:8mm;border:1px solid #222;page-break-after:always}.ediTopo{display:grid;grid-template-columns:32mm 1fr 38mm;gap:5mm;align-items:center;border-bottom:2px solid #111;padding-bottom:4mm}.ediLogo{border:1px solid #d1d5db;height:28mm;display:flex;align-items:center;justify-content:center}.ediLogo img{max-width:28mm;max-height:23mm;object-fit:contain}.ediTopo h1{font-size:22px;margin:0 0 2mm}.ediTopo p{font-size:12px;margin:1mm 0}.ediNumero{text-align:center;border:1px solid #111;padding:2mm}.ediNumero b{display:block;font-size:12px}.ediNumero strong{display:block;font-size:22px;letter-spacing:.05em}.ediNumero span{font-size:10px}.ediBarcode{text-align:center;border-bottom:1px solid #111;padding:3mm 0}.ediBarcode .barcodeSvg{width:110mm;height:21mm;display:block;margin:0 auto 1mm}.ediBarcode span{font-size:10px}.ediResumo{display:grid;grid-template-columns:repeat(5,1fr);gap:2mm;margin:4mm 0}.ediResumo article{border:1px solid #d1d5db;padding:2mm}.ediResumo small{display:block;font-weight:700;color:#374151}.ediResumo strong{font-size:15px}.ediNotas{width:100%;border-collapse:collapse;font-size:8.2px;table-layout:fixed}.ediNotas th,.ediNotas td{border:1px solid #222;padding:.7mm;vertical-align:top}.ediNotas th{background:#e5e7eb}.ediNotas th:nth-child(1){width:13mm}.ediNotas th:nth-child(2){width:30mm}.ediNotas th:nth-child(3){width:22mm}.ediNotas th:nth-child(4){width:10mm}.ediNotas th:nth-child(5){width:58mm}.ediNotas th:nth-child(6){width:20mm}.ediNotas th:nth-child(7){width:10mm}.ediNotas th:nth-child(8){width:10mm}.ediNotas th:nth-child(9){width:8mm}.ediNotas tfoot td{font-weight:700}.ediChave{font-size:6.6px;letter-spacing:-.03em;white-space:nowrap}.ediValor{white-space:nowrap}.ediAssinaturas{display:grid;grid-template-columns:1fr 1fr;gap:20mm;margin-top:30mm;text-align:center}.ediAssinaturas span{display:block;border-top:1px solid #111;margin-bottom:2mm}.ediAssinaturas b{display:block}.ediAssinaturas small{font-size:10px}@media print{button.printBtn{display:none}.ediPagina{margin:0 auto;width:198mm;min-height:286mm;padding:6mm;page-break-after:always}.ediPagina:last-of-type{page-break-after:auto}}
+</style>`;
 
 function testarPortaTcp(urlMonitor: string, timeoutMs = 3000) {
   return new Promise<boolean>((resolve) => {
@@ -286,10 +577,24 @@ export async function criarApp() {
   app.decorate('autenticar', async (request: any, reply: any) => {
     try {
       await request.jwtVerify();
+      if (request.user?.tipo === 'PORTAL_TRANSPORTADORA') {
+        return reply.status(403).send(falha('ACESSO_NEGADO', 'Esta sessão permite acesso somente ao portal da transportadora.'));
+      }
     } catch {
       return reply.status(401).send(falha('NAO_AUTENTICADO', 'Sessao invalida ou expirada.'));
     }
   });
+
+  const autenticarPortalTransportadoraRequest = async (request: any, reply: any) => {
+    try {
+      await request.jwtVerify();
+      if (request.user?.tipo !== 'PORTAL_TRANSPORTADORA' || !request.user?.transportadoraId) {
+        return reply.status(403).send(falha('ACESSO_NEGADO', 'Acesso exclusivo para transportadoras.'));
+      }
+    } catch {
+      return reply.status(401).send(falha('NAO_AUTENTICADO', 'Sessão da transportadora inválida ou expirada.'));
+    }
+  };
 
   async function montarUrlCotacao(token: string) {
     const ambienteLink = (await obterValorParametroSistema('AMBIENTE_LINK_COTACAO', 'HOMOLOGACAO')).toUpperCase();
@@ -357,6 +662,28 @@ export async function criarApp() {
     }
 
     return usuario;
+  }
+
+  async function montarFiltroVendedorProprioBi(usuario: any) {
+    if (!usuario?.empresaAtivaId || usuario.superadmin || usuario.administrador) {
+      return {};
+    }
+
+    const permissoes = await listarCodigosPermissaoUsuario(usuario.id, usuario.empresaAtivaId);
+    if (!permissoes.includes('BI_VISUALIZAR_SOMENTE_PROPRIOS_DADOS')) {
+      return {};
+    }
+
+    const motorista = await obterMotoristaVinculadoUsuarioBi(usuario.id);
+    const codigoDecis = String(motorista?.codigo_decis ?? '').trim() || '__SEM_VENDEDOR_VINCULADO__';
+    return {
+      limitar_vendedor_usuario: true,
+      vendedor_codigo_decis: codigoDecis,
+      codigo_vendedor: codigoDecis,
+      vendedor_id: codigoDecis,
+      vendedor1_id: codigoDecis,
+      vendedor2_id: codigoDecis
+    };
   }
 
   app.get('/saude', async () =>
@@ -487,6 +814,55 @@ export async function criarApp() {
     });
   });
 
+  app.post<{ Body: { email?: string; senha?: string } }>('/api/portal-transportadora/login', async (request, reply) => {
+    const email = String(request.body.email ?? '').trim().toLowerCase();
+    const senha = String(request.body.senha ?? '');
+    if (!email || !senha) {
+      return reply.status(400).send(falha('CREDENCIAIS_OBRIGATORIAS', 'Informe e-mail e senha.'));
+    }
+
+    const acesso = await autenticarPortalTransportadora(email, senha);
+    if (!acesso) {
+      return reply.status(401).send(falha('CREDENCIAIS_INVALIDAS', 'E-mail ou senha inválidos.'));
+    }
+
+    await registrarAcessoPortalTransportadora(acesso.acesso_id);
+    const token = app.jwt.sign({
+      tipo: 'PORTAL_TRANSPORTADORA',
+      acessoId: acesso.acesso_id,
+      transportadoraId: acesso.transportadora_id,
+      email: acesso.email,
+      nome: acesso.transportadora_nome
+    }, { expiresIn: '12h' });
+
+    return sucesso({
+      token,
+      transportadora: {
+        id: acesso.transportadora_id,
+        nome: acesso.transportadora_nome,
+        email: acesso.email
+      }
+    });
+  });
+
+  app.get('/api/portal-transportadora/identidade', async () =>
+    sucesso(await obterIdentidadePortalTransportadora())
+  );
+
+  app.get('/api/portal-transportadora/sessao', { preHandler: autenticarPortalTransportadoraRequest }, async (request: any) => {
+    return sucesso({
+      transportadora: {
+        id: request.user.transportadoraId,
+        nome: request.user.nome,
+        email: request.user.email
+      }
+    });
+  });
+
+  app.get('/api/portal-transportadora/cotacoes', { preHandler: autenticarPortalTransportadoraRequest }, async (request: any) => {
+    return sucesso(await listarCotacoesPortalTransportadora(Number(request.user.transportadoraId)));
+  });
+
   app.post<{ Body: { email?: string; senha?: string } }>('/api/auth/validar-credenciais', async (request, reply) => {
     const email = request.body.email?.trim().toLowerCase();
     const senha = request.body.senha ?? '';
@@ -550,7 +926,8 @@ export async function criarApp() {
         email: usuarioSessao!.email,
         administrador: usuarioSessao!.administrador,
         superadmin: usuarioSessao!.superadmin,
-        empresaAtivaId: usuarioSessao!.empresaAtivaId
+        empresaAtivaId: usuarioSessao!.empresaAtivaId,
+        preferencias_interface: await obterPreferenciasInterfaceUsuario(usuarioSessao!.id)
       },
       empresas,
       permissoes
@@ -1268,6 +1645,9 @@ export async function criarApp() {
     return sucesso(await salvarConsolidadoComparacaoProduto(usuario.empresaAtivaId!, Number(request.params.produtoId), request.body as any, usuario.id));
   });
 
+  registrarRotasRevisaoCadastro(app, exigirUmaPermissao);
+  registrarRotasWms(app, exigirUmaPermissao);
+
   app.get('/api/cadastro-produto-central/score-canais', { preHandler: (app as any).autenticar }, async (request, reply) => {
     const usuario = await exigirUmaPermissao(request, reply, ['PIM_VISUALIZAR_PRODUTOS', 'PIM_VISUALIZAR_PUBLICACAO', 'VISUALIZAR_CADASTRO_PRODUTO_CENTRAL'], 'Usuario sem permissao para visualizar score por canal.');
     if (!usuario) return;
@@ -1462,9 +1842,357 @@ export async function criarApp() {
   }
 
   app.addHook('preHandler', async (request) => {
-    if (request.url.startsWith('/api/frota')) {
+    if (request.url.startsWith('/api/frota') || request.url.startsWith('/api/logistica') || request.url.startsWith('/api/business-intelligence')) {
       await garantirEstruturaFrota();
     }
+  });
+
+  app.get('/api/logistica/notas', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar Logistica.');
+    if (!usuario) return;
+    return sucesso(await listarNotasLogistica(usuario.empresaAtivaId!, request.query as any));
+  });
+
+  app.get<{ Params: { id: string } }>('/api/logistica/notas/:id/produtos', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar produtos da nota.');
+    if (!usuario) return;
+    try {
+      return sucesso(await listarProdutosNotaLogistica(usuario.empresaAtivaId!, Number(request.params.id)));
+    } catch (error: any) {
+      return reply.status(404).send(falha('PRODUTOS_NOTA_NAO_LOCALIZADOS', error?.message ?? 'Nota fiscal nao localizada para consultar produtos.'));
+    }
+  });
+
+  app.get('/api/logistica/mdfes', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar MDF-es.');
+    if (!usuario) return;
+    return sucesso(await listarMdfesLogistica(usuario.empresaAtivaId!, request.query as any));
+  });
+
+  app.get('/api/logistica/mdfes/:id', { preHandler: (app as any).autenticar }, async (request: any, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para abrir MDF-e.');
+    if (!usuario) return;
+    const mdfe = await obterMdfeLogistica(usuario.empresaAtivaId!, Number(request.params.id));
+    if (!mdfe) return reply.status(404).send(falha('MDFE_NAO_LOCALIZADO', 'MDF-e nao localizado.'));
+    return sucesso(mdfe);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/logistica/mdfes/:id/eventos', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar eventos do MDF-e.');
+    if (!usuario) return;
+    return sucesso(await listarEventosMdfeLogistica(usuario.empresaAtivaId!, { mdfe_id: request.params.id }));
+  });
+
+  app.post<{ Params: { id: string } }>('/api/logistica/mdfes/:id/sincronizar-eventos', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_GERAR_MDFE', 'Usuario sem permissao para buscar eventos do MDF-e na SEFAZ.');
+    if (!usuario) return;
+    try {
+      return sucesso(await sincronizarEventosMdfeLogistica(usuario.empresaAtivaId!, 'mdfe', Number(request.params.id), usuario.id));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_CONSULTAR_EVENTOS_MDFE', error?.message ?? 'Falha ao consultar eventos do MDF-e na SEFAZ.'));
+    }
+  });
+
+  app.get('/api/logistica/notas-com-carga-mdfe', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar notas com carga/MDF-e.');
+    if (!usuario) return;
+    return sucesso(await listarNotasComCargaMdfeLogistica(usuario.empresaAtivaId!, request.query as any));
+  });
+
+  app.get('/api/logistica/solicitacoes-mdfe/para-encerrar', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar MDF-e para encerrar.');
+    if (!usuario) return;
+    return sucesso(await listarSolicitacoesMdfeParaEncerrarLogistica(usuario.empresaAtivaId!));
+  });
+
+  app.get('/api/logistica/percursos', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar percursos.');
+    if (!usuario) return;
+    return sucesso(await listarPercursosUfLogistica(usuario.empresaAtivaId!));
+  });
+
+  app.post('/api/logistica/percursos', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_ALTERAR', 'Usuario sem permissao para salvar percursos.');
+    if (!usuario) return;
+    return sucesso(await salvarPercursoUfLogistica(usuario.empresaAtivaId!, usuario.id, request.body as any));
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/logistica/percursos/:id', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_EXCLUIR', 'Usuario sem permissao para excluir percursos.');
+    if (!usuario) return;
+    return sucesso(await excluirPercursoUfLogistica(Number(request.params.id), usuario.id));
+  });
+
+  app.get('/api/logistica/configuracoes', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['LOGISTICA_CONFIGURAR'], 'Usuario sem permissao para consultar configuracoes da Logistica.');
+    if (!usuario) return;
+    return sucesso(await listarConfiguracoesLogistica(usuario.empresaAtivaId!));
+  });
+
+  app.post('/api/logistica/configuracoes', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['LOGISTICA_CONFIGURAR'], 'Usuario sem permissao para salvar configuracoes da Logistica.');
+    if (!usuario) return;
+    return sucesso(await salvarConfiguracoesLogistica(usuario.empresaAtivaId!, request.body as any, usuario.id));
+  });
+
+  app.get('/api/logistica/cargas', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar cargas.');
+    if (!usuario) return;
+    return sucesso(await listarCargasLogistica(usuario.empresaAtivaId!, request.query as any));
+  });
+
+  app.post('/api/logistica/cargas', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['LOGISTICA_INCLUIR', 'LOGISTICA_ALTERAR'], 'Usuario sem permissao para salvar cargas.');
+    if (!usuario) return;
+    return sucesso(await salvarCargaLogistica(usuario.empresaAtivaId!, usuario.id, request.body as any));
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/logistica/cargas/:id', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_EXCLUIR', 'Usuario sem permissao para excluir cargas.');
+    if (!usuario) return;
+    try {
+      return sucesso(await excluirCargaLogistica(usuario.empresaAtivaId!, Number(request.params.id), usuario.id));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_EXCLUIR_CARGA', error?.message ?? 'Falha ao excluir carga.'));
+    }
+  });
+
+  app.get<{ Params: { id: string } }>('/api/logistica/cargas/:id', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para abrir carga.');
+    if (!usuario) return;
+    const carga = await obterCargaLogistica(usuario.empresaAtivaId!, Number(request.params.id));
+    if (!carga) return reply.status(404).send(falha('CARGA_NAO_LOCALIZADA', 'Carga nao localizada.'));
+    return sucesso(carga);
+  });
+
+  app.post<{ Params: { id: string }; Body: { chave_acesso?: string; confirmar_outra_carga?: boolean; confirmar_mdfe_ativo?: boolean } }>('/api/logistica/cargas/:id/notas', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_ALTERAR', 'Usuario sem permissao para adicionar notas.');
+    if (!usuario) return;
+    try {
+      return sucesso(await adicionarNotaCargaLogistica(usuario.empresaAtivaId!, Number(request.params.id), String(request.body.chave_acesso ?? ''), usuario.id, request.body));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_LEITURA_NOTA', error?.message ?? 'Falha ao ler nota.'));
+    }
+  });
+
+  app.delete<{ Params: { id: string; notaId: string }; Body: { cancelar_mdfe_existente?: boolean } }>('/api/logistica/cargas/:id/notas/:notaId', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_ALTERAR', 'Usuario sem permissao para remover notas.');
+    if (!usuario) return;
+    try {
+      return sucesso(await removerNotaCargaLogistica(Number(request.params.id), Number(request.params.notaId), usuario.id, request.body as any));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_REMOVER_NOTA', error?.message ?? 'Falha ao remover nota.'));
+    }
+  });
+
+  app.post<{ Params: { id: string } }>('/api/logistica/cargas/:id/preparar-mdfe', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_GERAR_MDFE', 'Usuario sem permissao para gerar MDF-e.');
+    if (!usuario) return;
+    return sucesso(await prepararGeracaoMdfeLogistica(usuario.empresaAtivaId!, Number(request.params.id)));
+  });
+
+  app.post<{ Params: { id: string } }>('/api/logistica/cargas/:id/gerar-mdfe', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_GERAR_MDFE', 'Usuario sem permissao para gerar MDF-e.');
+    if (!usuario) return;
+    try {
+      return sucesso(await gerarMdfeLogistica(usuario.empresaAtivaId!, Number(request.params.id), usuario.id, request.body as any));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_GERAR_MDFE', error?.message ?? 'Falha ao gerar MDF-e.'));
+    }
+  });
+
+  app.post<{ Params: { id: string } }>('/api/logistica/solicitacoes-mdfe/:id/transmitir', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_GERAR_MDFE', 'Usuario sem permissao para transmitir MDF-e.');
+    if (!usuario) return;
+    try {
+      return sucesso(await transmitirMdfeLogistica(usuario.empresaAtivaId!, Number(request.params.id), usuario.id));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_TRANSMITIR_MDFE', error?.message ?? 'Falha ao transmitir MDF-e.'));
+    }
+  });
+
+  app.delete<{ Params: { id: string; notaId: string } }>('/api/logistica/solicitacoes-mdfe/:id/notas/:notaId', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_GERAR_MDFE', 'Usuario sem permissao para remover nota do MDF-e.');
+    if (!usuario) return;
+    try {
+      return sucesso(await removerNotaSolicitacaoMdfeLogistica(usuario.empresaAtivaId!, Number(request.params.id), Number(request.params.notaId), usuario.id));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_REMOVER_NOTA_MDFE', error?.message ?? 'Falha ao remover nota do MDF-e.'));
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: { protocolo_autorizacao?: string; data_hora_autorizacao?: string; retorno_sefaz?: unknown } }>('/api/logistica/solicitacoes-mdfe/:id/registrar-autorizacao', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_GERAR_MDFE', 'Usuario sem permissao para registrar autorizacao de MDF-e.');
+    if (!usuario) return;
+    try {
+      return sucesso(await registrarAutorizacaoMdfeLogistica(usuario.empresaAtivaId!, Number(request.params.id), usuario.id, request.body as any));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_AUTORIZAR_MDFE', error?.message ?? 'Falha ao registrar autorizacao de MDF-e.'));
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: { motivo?: string } }>('/api/logistica/solicitacoes-mdfe/:id/cancelar', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_GERAR_MDFE', 'Usuario sem permissao para cancelar MDF-e.');
+    if (!usuario) return;
+    return sucesso(await cancelarSolicitacaoMdfeLogistica(usuario.empresaAtivaId!, Number(request.params.id), usuario.id, String(request.body?.motivo ?? '')));
+  });
+
+  app.post<{ Params: { id: string }; Body: { motivo?: string } }>('/api/logistica/solicitacoes-mdfe/:id/encerrar', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_GERAR_MDFE', 'Usuario sem permissao para encerrar MDF-e.');
+    if (!usuario) return;
+    return sucesso(await encerrarSolicitacaoMdfeLogistica(usuario.empresaAtivaId!, Number(request.params.id), usuario.id, String(request.body?.motivo ?? '')));
+  });
+
+  app.get<{ Params: { id: string } }>('/api/logistica/solicitacoes-mdfe/:id/eventos', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar eventos do MDF-e.');
+    if (!usuario) return;
+    return sucesso(await listarEventosMdfeLogistica(usuario.empresaAtivaId!, { solicitacao_mdfe_id: request.params.id }));
+  });
+
+  app.post<{ Params: { id: string } }>('/api/logistica/solicitacoes-mdfe/:id/sincronizar-eventos', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_GERAR_MDFE', 'Usuario sem permissao para buscar eventos do MDF-e na SEFAZ.');
+    if (!usuario) return;
+    try {
+      return sucesso(await sincronizarEventosMdfeLogistica(usuario.empresaAtivaId!, 'solicitacao', Number(request.params.id), usuario.id));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_CONSULTAR_EVENTOS_MDFE', error?.message ?? 'Falha ao consultar eventos do MDF-e na SEFAZ.'));
+    }
+  });
+
+  app.get<{ Params: { id: string } }>('/api/logistica/solicitacoes-mdfe/:id/damdfe', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar DAMDFE.');
+    if (!usuario) return;
+    try {
+      const dados = await obterDamdfeLogistica(usuario.empresaAtivaId!, Number(request.params.id));
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>DAMDFE ${htmlSeguro(dados.solicitacao.numero_mdfe ?? '')}</title>${estiloDamdfe}</head><body><button class="printBtn" onclick="print()">Imprimir</button>${montarDamdfeHtml(dados)}</body></html>`;
+      return reply.type('text/html; charset=utf-8').send(html);
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_DAMD_FE', error?.message ?? 'Falha ao gerar DAMDFE.'));
+    }
+  });
+
+  app.get('/api/logistica/edis-transportadora', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar EDIs.');
+    if (!usuario) return;
+    return sucesso(await listarEdisTransportadoraLogistica(usuario.empresaAtivaId!, request.query as any));
+  });
+
+  app.post<{ Body: any }>('/api/logistica/edis-transportadora/gerar', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_ALTERAR', 'Usuario sem permissao para gerar EDI.');
+    if (!usuario) return;
+    try {
+      return sucesso(await gerarEdisTransportadoraLogistica(usuario.empresaAtivaId!, usuario.id, (request.body ?? {}) as Record<string, unknown>));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_GERAR_EDI', error?.message ?? 'Falha ao gerar EDI.'));
+    }
+  });
+
+  app.get<{ Params: { id: string } }>('/api/logistica/edis-transportadora/:id', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar EDI.');
+    if (!usuario) return;
+    const edi = await obterEdiTransportadoraLogistica(usuario.empresaAtivaId!, Number(request.params.id));
+    if (!edi) return reply.status(404).send(falha('EDI_NAO_LOCALIZADO', 'EDI nao localizado.'));
+    return sucesso(edi);
+  });
+
+  app.post<{ Params: { id: string }; Body: { nota_id?: number; nota?: string; chave_acesso?: string; carga_id?: number | null } }>('/api/logistica/edis-transportadora/:id/notas', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_ALTERAR', 'Usuario sem permissao para alterar EDI.');
+    if (!usuario) return;
+    try {
+      let notaId = Number(request.body?.nota_id);
+      const buscaNota = String(request.body?.nota ?? request.body?.chave_acesso ?? '').trim();
+      if (!notaId && buscaNota) {
+        const nota = await consultarUm<{ id: number; carga_id: number | null }>(
+          `SELECT nf.id,
+            (SELECT cn.carga_id FROM logistica_cargas_notas cn INNER JOIN logistica_cargas c ON c.id = cn.carga_id WHERE cn.nota_id = nf.id AND cn.excluido = FALSE AND c.excluido = FALSE ORDER BY cn.criado_em DESC LIMIT 1) AS carga_id
+          FROM logistica_notas_fiscais nf
+          WHERE nf.empresa_id = $1
+            AND nf.excluido = FALSE
+            AND (nf.numero = $2 OR nf.chave_acesso = $2)
+          LIMIT 1`,
+          [usuario.empresaAtivaId!, buscaNota]
+        );
+        notaId = Number(nota?.id);
+        if (!request.body?.carga_id && nota?.carga_id) request.body.carga_id = nota.carga_id;
+      }
+      return sucesso(await adicionarNotaEdiTransportadoraLogistica(usuario.empresaAtivaId!, Number(request.params.id), notaId, request.body?.carga_id ? Number(request.body.carga_id) : null, usuario.id));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_EDI_NOTA', error?.message ?? 'Falha ao adicionar nota ao EDI.'));
+    }
+  });
+
+  app.delete<{ Params: { id: string; notaId: string } }>('/api/logistica/edis-transportadora/:id/notas/:notaId', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_ALTERAR', 'Usuario sem permissao para alterar EDI.');
+    if (!usuario) return;
+    try {
+      return sucesso(await removerNotaEdiTransportadoraLogistica(usuario.empresaAtivaId!, Number(request.params.id), Number(request.params.notaId), usuario.id));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_EDI_NOTA', error?.message ?? 'Falha ao remover nota do EDI.'));
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: { nota_ids?: Array<number | string>; transportadora_id?: number | string } }>('/api/logistica/edis-transportadora/:id/trocar-transportadora', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_ALTERAR', 'Usuario sem permissao para alterar EDI.');
+    if (!usuario) return;
+    try {
+      const notaIds = Array.isArray(request.body?.nota_ids) ? request.body.nota_ids.map((id) => Number(id)).filter(Boolean) : [];
+      return sucesso(await trocarTransportadoraNotasEdiLogistica(usuario.empresaAtivaId!, Number(request.params.id), notaIds, Number(request.body?.transportadora_id), usuario.id));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_TROCAR_TRANSPORTADORA_EDI', error?.message ?? 'Falha ao trocar transportadora das notas do EDI.'));
+    }
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/logistica/edis-transportadora/:id', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_EXCLUIR', 'Usuario sem permissao para excluir EDI.');
+    if (!usuario) return;
+    try {
+      return sucesso(await excluirEdiTransportadoraLogistica(usuario.empresaAtivaId!, Number(request.params.id), usuario.id));
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_EXCLUIR_EDI', error?.message ?? 'Falha ao excluir EDI.'));
+    }
+  });
+
+  app.get<{Params:{id:string}}>('/api/logistica/edis-transportadora/:id/pdf',{preHandler:(app as any).autenticar},async(request,reply)=>{
+    const usuario=await exigirPermissao(request,reply,'LOGISTICA_CONSULTAR','Usuário sem permissão para consultar EDI.');if(!usuario)return;
+    try{const edi=await obterEdiTransportadoraLogistica(usuario.empresaAtivaId!,Number(request.params.id));
+      if(!edi)return reply.status(404).send(falha('EDI_NAO_LOCALIZADO','EDI não localizado.'));
+      return sucesso(await gerarPdfEdiTransportadora(edi));
+    }catch(error:any){return reply.status(400).send(falha('FALHA_PDF_EDI',error?.message??'Falha ao gerar PDF do EDI.'));}
+  });
+
+  app.get<{ Params: { id: string } }>('/api/logistica/edis-transportadora/:id/impressao', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para imprimir EDI.');
+    if (!usuario) return;
+    try {
+      const edi = await obterEdiTransportadoraLogistica(usuario.empresaAtivaId!, Number(request.params.id));
+      if (!edi) return reply.status(404).send(falha('EDI_NAO_LOCALIZADO', 'EDI nao localizado.'));
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>EDI ${htmlSeguro(edi.codigo_edi ?? '')}</title>${estiloEdiTransportadora}</head><body><button class="printBtn" onclick="print()">Imprimir</button>${montarEdiTransportadoraHtml(edi)}</body></html>`;
+      return reply.type('text/html; charset=utf-8').send(html);
+    } catch (error: any) {
+      return reply.status(400).send(falha('FALHA_IMPRESSAO_EDI', error?.message ?? 'Falha ao imprimir EDI.'));
+    }
+  });
+
+  app.post<{ Params: { id: string } }>('/api/logistica/cargas/:id/finalizar', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_FINALIZAR_CARGA', 'Usuario sem permissao para finalizar carga.');
+    if (!usuario) return;
+    try {
+      return sucesso(await finalizarCargaLogistica(usuario.empresaAtivaId!, Number(request.params.id), usuario.id));
+    } catch (error: any) {
+      return reply.status(400).send(falha('CARGA_PENDENTE_FINALIZACAO', error?.message ?? 'Carga possui pendencias para finalizar.'));
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: { motivo?: string } }>('/api/logistica/cargas/:id/reabrir', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_ALTERAR', 'Usuario sem permissao para reabrir carga.');
+    if (!usuario) return;
+    return sucesso(await reabrirCargaLogistica(usuario.empresaAtivaId!, Number(request.params.id), usuario.id, String(request.body.motivo ?? '')));
+  });
+
+  app.get<{ Params: { id: string } }>('/api/logistica/cargas/:id/romaneio', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'LOGISTICA_CONSULTAR', 'Usuario sem permissao para consultar conferencia.');
+    if (!usuario) return;
+    return sucesso(await obterRomaneioLogistica(usuario.empresaAtivaId!, Number(request.params.id)));
   });
 
   app.get<{ Querystring: { periodo?: string; motorista_id?: string; placa?: string; situacoes?: string } }>('/api/frota/dashboard', { preHandler: (app as any).autenticar }, async (request, reply) => {
@@ -1980,6 +2708,12 @@ export async function criarApp() {
     return sucesso(await salvarPaginaBi(usuario.empresaAtivaId!, Number(request.params.id), request.body as any));
   });
 
+  app.put<{ Params: { id: string }; Body: { filtros?: Record<string, unknown>[] } }>('/api/business-intelligence/dashboards/:id/filtros', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_EDITAR_DASHBOARDS'], 'Usuario sem permissao para editar filtros do dashboard.');
+    if (!usuario) return;
+    return sucesso(await salvarFiltrosDashboardBi(usuario.empresaAtivaId!, Number(request.params.id), request.body?.filtros ?? []));
+  });
+
   app.delete<{ Params: { id: string; paginaId: string } }>('/api/business-intelligence/dashboards/:id/paginas/:paginaId', { preHandler: (app as any).autenticar }, async (request, reply) => {
     const usuario = await exigirUmaPermissao(request, reply, ['BI_EDITAR_DASHBOARDS'], 'Usuario sem permissao para excluir paginas do dashboard.');
     if (!usuario) return;
@@ -2002,6 +2736,102 @@ export async function criarApp() {
     const usuario = await exigirUmaPermissao(request, reply, ['VISUALIZAR_BUSINESS_INTELLIGENCE'], 'Usuario sem permissao para executar widget.');
     if (!usuario) return;
     return sucesso(await executarWidgetBi(usuario.empresaAtivaId!, Number(request.params.widgetId), request.body?.filtros ?? {}, usuario.id));
+  });
+
+  app.get('/api/business-intelligence/departamentos', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_EDITAR_DASHBOARDS', 'BI_CONFIGURAR_CONSULTAS'], 'Usuario sem permissao para visualizar departamentos no BI.');
+    if (!usuario) return;
+    await garantirEstruturaFrota();
+    await garantirEstruturaAuxiliarBi();
+    return sucesso(await listarDepartamentosFrota(usuario.empresaAtivaId!));
+  });
+
+  app.post('/api/business-intelligence/departamentos', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_EDITAR_DASHBOARDS', 'BI_CONFIGURAR_CONSULTAS'], 'Usuario sem permissao para salvar departamentos no BI.');
+    if (!usuario) return;
+    await garantirEstruturaFrota();
+    await garantirEstruturaAuxiliarBi();
+    const registro = await salvarDepartamentoFrota(usuario.empresaAtivaId!, request.body as any, usuario.id);
+    await registrarAuditoria({ empresaId: usuario.empresaAtivaId, usuarioId: usuario.id, moduloCodigo: 'BUSINESS_INTELLIGENCE', telaCodigo: 'BI_DEPARTAMENTOS', tipoEvento: 'SALVAR_DEPARTAMENTO_BI', tabelaAfetada: 'frota_departamentos', registroId: Number((registro as any)?.id ?? 0), descricao: 'Departamento salvo pelo modulo Business Intelligence.', dadosNovos: registro });
+    return sucesso(registro);
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/business-intelligence/departamentos/:id', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_EDITAR_DASHBOARDS', 'BI_CONFIGURAR_CONSULTAS'], 'Usuario sem permissao para excluir departamentos no BI.');
+    if (!usuario) return;
+    return sucesso(await excluirRegistroFrota('frota_departamentos', Number(request.params.id), usuario.id, usuario.empresaAtivaId));
+  });
+
+  app.get('/api/business-intelligence/motoristas', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_EDITAR_DASHBOARDS', 'BI_CONFIGURAR_CONSULTAS'], 'Usuario sem permissao para visualizar motoristas/pessoas no BI.');
+    if (!usuario) return;
+    await garantirEstruturaFrota();
+    await garantirEstruturaAuxiliarBi();
+    return sucesso(await listarMotoristasFrota());
+  });
+
+  app.get('/api/business-intelligence/usuarios-vinculo', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_EDITAR_DASHBOARDS', 'BI_CONFIGURAR_CONSULTAS'], 'Usuario sem permissao para listar usuarios no BI.');
+    if (!usuario) return;
+    return sucesso(await listarUsuariosAdministracao());
+  });
+
+  app.post('/api/business-intelligence/motoristas', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_EDITAR_DASHBOARDS', 'BI_CONFIGURAR_CONSULTAS'], 'Usuario sem permissao para salvar motoristas/pessoas no BI.');
+    if (!usuario) return;
+    await garantirEstruturaFrota();
+    await garantirEstruturaAuxiliarBi();
+    const registro = await salvarMotoristaFrota(request.body as any, usuario.id);
+    await registrarAuditoria({ empresaId: usuario.empresaAtivaId, usuarioId: usuario.id, moduloCodigo: 'BUSINESS_INTELLIGENCE', telaCodigo: 'BI_MOTORISTAS_PESSOAS', tipoEvento: 'SALVAR_MOTORISTA_PESSOA_BI', tabelaAfetada: 'frota_motoristas', registroId: Number((registro as any)?.id ?? 0), descricao: 'Motorista/Pessoa salvo pelo modulo Business Intelligence.', dadosNovos: registro });
+    return sucesso(registro);
+  });
+
+  app.post<{ Params: { id: string }; Body: { perfil_id?: number } }>('/api/business-intelligence/motoristas/:id/gerar-usuario', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['ADMINISTRAR_USUARIOS'], 'Usuario sem permissao para criar usuarios.');
+    if (!usuario) return;
+    await garantirEstruturaFrota();
+    await garantirEstruturaAuxiliarBi();
+    const registro = await gerarUsuarioMotoristaPessoaBi(usuario.empresaAtivaId!, Number(request.params.id), Number(request.body?.perfil_id ?? 0), usuario.id);
+    await registrarAuditoria({ empresaId: usuario.empresaAtivaId, usuarioId: usuario.id, moduloCodigo: 'BUSINESS_INTELLIGENCE', telaCodigo: 'BI_MOTORISTAS_PESSOAS', tipoEvento: 'GERAR_USUARIO_MOTORISTA_PESSOA_BI', tabelaAfetada: 'frota_motoristas', registroId: Number(request.params.id), descricao: 'Usuario criado e vinculado ao Motorista/Pessoa pelo modulo Business Intelligence.', dadosNovos: registro });
+    return sucesso(registro);
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/business-intelligence/motoristas/:id', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_EDITAR_DASHBOARDS', 'BI_CONFIGURAR_CONSULTAS'], 'Usuario sem permissao para excluir motoristas/pessoas no BI.');
+    if (!usuario) return;
+    return sucesso(await excluirRegistroFrota('frota_motoristas', Number(request.params.id), usuario.id, usuario.empresaAtivaId));
+  });
+
+  app.get('/api/business-intelligence/financeiro/receber/opcoes-filtros', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_VISUALIZAR_CONTAS_RECEBER', 'VISUALIZAR_BUSINESS_INTELLIGENCE'], 'Usuario sem permissao para visualizar contas a receber no BI.');
+    if (!usuario) return;
+    await garantirEstruturaFrota();
+    const filtrosVendedor = await montarFiltroVendedorProprioBi(usuario);
+    return sucesso(await listarOpcoesFiltrosFinanceiroReceberBi(usuario.empresaAtivaId!, (filtrosVendedor as any).vendedor_codigo_decis));
+  });
+
+  app.get('/api/business-intelligence/financeiro/receber', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_VISUALIZAR_CONTAS_RECEBER', 'VISUALIZAR_BUSINESS_INTELLIGENCE'], 'Usuario sem permissao para visualizar contas a receber no BI.');
+    if (!usuario) return;
+    await garantirEstruturaFrota();
+    const filtrosVendedor = await montarFiltroVendedorProprioBi(usuario);
+    return sucesso(await listarFinanceiroReceberBi(usuario.empresaAtivaId!, { ...(request.query as any), ...filtrosVendedor }));
+  });
+
+  app.get('/api/business-intelligence/financeiro/receber/vendedores-sem-email', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_VISUALIZAR_CONTAS_RECEBER', 'VISUALIZAR_BUSINESS_INTELLIGENCE'], 'Usuario sem permissao para visualizar vendedores sem e-mail.');
+    if (!usuario) return;
+    await garantirEstruturaFrota();
+    const filtrosVendedor = await montarFiltroVendedorProprioBi(usuario);
+    return sucesso(await listarVendedoresReceberSemEmailBi(usuario.empresaAtivaId!, String((filtrosVendedor as any).vendedor_codigo_decis ?? '') || null));
+  });
+
+  app.post<{ Params: { id: string }; Body: { email_notificacao?: string } }>('/api/business-intelligence/financeiro/receber/vendedores/:id/email-notificacao', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_EDITAR_DASHBOARDS', 'BI_CONFIGURAR_CONSULTAS'], 'Usuario sem permissao para atualizar e-mail de notificacao do vendedor.');
+    if (!usuario) return;
+    const registro = await atualizarEmailNotificacaoVendedorBi(Number(request.params.id), request.body?.email_notificacao ?? '', usuario.id);
+    await registrarAuditoria({ empresaId: usuario.empresaAtivaId, usuarioId: usuario.id, moduloCodigo: 'BUSINESS_INTELLIGENCE', telaCodigo: 'BI_CONTAS_RECEBER', tipoEvento: 'ATUALIZAR_EMAIL_NOTIFICACAO_VENDEDOR', tabelaAfetada: 'frota_motoristas', registroId: Number((registro as any)?.id ?? 0), descricao: 'E-mail de notificacao do vendedor atualizado pelo financeiro do BI.', dadosNovos: registro });
+    return sucesso(registro);
   });
 
   app.get('/api/business-intelligence/fontes-dados', { preHandler: (app as any).autenticar }, async (request, reply) => {
@@ -2067,7 +2897,7 @@ export async function criarApp() {
   });
 
   app.get('/api/business-intelligence/templates', { preHandler: (app as any).autenticar }, async (request, reply) => {
-    const usuario = await exigirUmaPermissao(request, reply, ['VISUALIZAR_BUSINESS_INTELLIGENCE'], 'Usuario sem permissao para visualizar templates.');
+    const usuario = await exigirUmaPermissao(request, reply, ['BI_CRIAR_DASHBOARDS', 'BI_EDITAR_DASHBOARDS'], 'Usuario sem permissao para visualizar templates.');
     if (!usuario) return;
     return sucesso(await listarTemplatesBi());
   });
@@ -2080,6 +2910,9 @@ export async function criarApp() {
       cliente?: string;
       cidade?: string;
       uf?: string;
+      ufs?: string;
+      departamento?: string;
+      departamentos?: string;
       transportadora?: string;
       status?: string;
       valor_pedido_min?: string;
@@ -2090,6 +2923,7 @@ export async function criarApp() {
       com_troca_transportadora?: string;
       com_divergencia_valor?: string;
       com_divergencia_prazo?: string;
+      somente_com_frete_cte?: string;
     };
   }>('/api/cotacao-frete/dashboard', { preHandler: (app as any).autenticar }, async (request, reply) => {
     const usuario = await exigirPermissao(request, reply, 'UTILIZA_COTACAO_FRETE', 'Usuario sem permissao para utilizar Cotacao de Frete.');
@@ -2102,6 +2936,9 @@ export async function criarApp() {
       cliente: request.query.cliente,
       cidade: request.query.cidade,
       uf: request.query.uf,
+      ufs: request.query.ufs?.split(',').map((valor) => valor.trim().toUpperCase()).filter(Boolean),
+      departamento: request.query.departamento,
+      departamentos: request.query.departamentos?.split(',').map((valor) => valor.trim()).filter(Boolean),
       transportadora: request.query.transportadora,
       status: request.query.status,
       valorPedidoMin: request.query.valor_pedido_min ? Number(request.query.valor_pedido_min) : undefined,
@@ -2111,8 +2948,15 @@ export async function criarApp() {
       freteGratis: request.query.frete_gratis,
       comTrocaTransportadora: request.query.com_troca_transportadora === 'true',
       comDivergenciaValor: request.query.com_divergencia_valor === 'true',
-      comDivergenciaPrazo: request.query.com_divergencia_prazo === 'true'
+      comDivergenciaPrazo: request.query.com_divergencia_prazo === 'true',
+      somenteComFreteCte: request.query.somente_com_frete_cte === 'true'
     }));
+  });
+
+  app.get('/api/cotacao-frete/dashboard/filtros', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'UTILIZA_COTACAO_FRETE', 'Usuario sem permissao para utilizar Cotacao de Frete.');
+    if (!usuario) return;
+    return sucesso(await listarOpcoesFiltrosDashboardCotacao(usuario.empresaAtivaId!));
   });
 
   app.get<{ Querystring: { data_inicial?: string; data_final?: string; etapa_codigo?: string; busca?: string; cidade?: string; faturado?: string; multiplas_cotacoes?: string; fluxo_logistico?: string; cte_diferente_escolhido?: string; frete_gratis?: string; somente_pendentes?: string } }>('/api/cotacao-frete/kanban', { preHandler: (app as any).autenticar }, async (request, reply) => {
@@ -2284,7 +3128,7 @@ export async function criarApp() {
             numero: String(fornecedor.numero_documento),
             chave: String(fornecedor.codigo_chave),
             url: urlCotacao,
-            valor: String(fornecedor.valor_frete ?? '0'),
+            valor: String(fornecedor.valor_referencia_envio ?? fornecedor.valor_frete ?? '0'),
             validade: slaLimiteEm.toLocaleString('pt-BR')
           });
           atualizacoes.push({ envio, fornecedor, tokenHash: registroToken?.token_hash ?? tokenHash, cotacaoId: fornecedor.cotacao_id });
@@ -2973,6 +3817,47 @@ export async function criarApp() {
     return sucesso(transportadora);
   });
 
+  app.post<{ Params: { id: string } }>('/api/cotacao-frete/transportadoras/:id/gerar-acesso-portal', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'CADASTRAR_TRANSPORTADORA', 'Usuário sem permissão para gerar acesso da transportadora.');
+    if (!usuario) return;
+
+    const transportadoraId = Number(request.params.id);
+    if (!Number.isInteger(transportadoraId) || transportadoraId <= 0) {
+      return reply.status(400).send(falha('TRANSPORTADORA_INVALIDA', 'Transportadora inválida.'));
+    }
+
+    const acesso = await gerarAcessoPortalTransportadora(transportadoraId, usuario.id);
+    await registrarAuditoria({
+      empresaId: usuario.empresaAtivaId,
+      usuarioId: usuario.id,
+      moduloCodigo: 'COTACAO_FRETE',
+      telaCodigo: 'TRANSPORTADORAS',
+      tipoEvento: 'GERAR_ACESSO_PORTAL_TRANSPORTADORA',
+      tabelaAfetada: 'transportadoras_acessos',
+      registroId: acesso?.id as number,
+      descricao: `Acesso ao portal gerado para a transportadora ${acesso?.transportadora_nome ?? transportadoraId}.`
+    });
+
+    const urlBasePortal = await obterValorParametroSistema('URL_PUBLICA_COTACAO', 'http://frete.monvizo.com.br:8080/');
+
+    return sucesso({
+      ...acesso,
+      portal_url: `${urlBasePortal.replace(/\/$/, '')}/portal/transportadora`
+    });
+  });
+
+  app.get<{ Params: { id: string } }>('/api/cotacao-frete/transportadoras/:id/portal-pendencias', { preHandler: (app as any).autenticar }, async (request, reply) => {
+    const usuario = await exigirPermissao(request, reply, 'UTILIZA_COTACAO_FRETE', 'Usuário sem permissão para visualizar as pendências da transportadora.');
+    if (!usuario) return;
+
+    const transportadoraId = Number(request.params.id);
+    if (!Number.isInteger(transportadoraId) || transportadoraId <= 0) {
+      return reply.status(400).send(falha('TRANSPORTADORA_INVALIDA', 'Transportadora inválida.'));
+    }
+
+    return sucesso(await listarCotacoesPortalTransportadora(transportadoraId));
+  });
+
   app.delete<{ Params: { id: string } }>('/api/cotacao-frete/transportadoras/:id', { preHandler: (app as any).autenticar }, async (request, reply) => {
     const usuario = await exigirPermissao(request, reply, 'CADASTRAR_TRANSPORTADORA', 'Usuario sem permissao para excluir transportadora.');
     if (!usuario) return;
@@ -3238,5 +4123,7 @@ export async function criarApp() {
     return sucesso(resultado);
   });
 
+  registrarRotasAmazon(app, exigirPermissao);
+    registrarRotasMarketplace(app, exigirPermissao);
   return app;
 }

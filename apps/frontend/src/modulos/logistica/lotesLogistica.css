@@ -1,0 +1,96 @@
+.logisticaLote .comprasBotoes {
+  margin-top: .75rem;
+}
+
+.logisticaLote .comprasItens article {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.logisticaLote .comprasItens article > span {
+  flex: 1 1 15rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.logisticaLote .apPainel form > button {
+  margin-top: .65rem;
+}
+
+.logisticaLote .comprasCampo select {
+  min-height: 44px;
+  max-width: 100%;
+  border: 1px solid #bcd4df;
+  border-radius: 10px;
+  padding: .45rem .6rem;
+}
+
+.logisticaLote button.primary,
+.wmsModalGrande button.loteConfirmar {
+  border: 1px solid #147b5f;
+  background: #147b5f;
+  color: #fff;
+  box-shadow: none;
+}
+
+.logisticaLote button.primary:hover:not(:disabled),
+.wmsModalGrande button.loteConfirmar:hover:not(:disabled) {
+  border-color: #10674f;
+  background: #10674f;
+}
+
+.logisticaLote button.ghost:not(.wmsBotaoCamera, .wmsLerCodigo, .loteRemover) {
+  border: 1px solid #bdcbd8;
+  background: #f3f7fa;
+  color: #203b53;
+  box-shadow: none;
+}
+
+.logisticaLote button.ghost:not(.wmsBotaoCamera, .wmsLerCodigo, .loteRemover):hover:not(:disabled) {
+  background: #e4edf4;
+}
+
+.logisticaLote button.loteRemover {
+  border: 1px solid #e8bebe;
+  background: #fff5f5;
+  color: #962d2d;
+  box-shadow: none;
+}
+
+.logisticaLote button.loteRemover:hover:not(:disabled) {
+  background: #fbe2e2;
+}
+
+.logisticaLote button.primary:disabled,
+.wmsModalGrande button.loteConfirmar:disabled {
+  border-color: #a6bcb2;
+  background: #d9e5df;
+  color: #385449;
+  opacity: 1;
+}
+
+.logisticaLote button:focus-visible,
+.wmsModalGrande button.loteConfirmar:focus-visible {
+  outline: 2px solid #226891;
+  outline-offset: 2px;
+}
+
+.logisticaLote .apCabecalho button:focus-visible {
+  outline-color: #abddf9;
+}
+
+.logisticaLote .apCabecalho button.ghost {
+  border-color: #ffffff33;
+  background: #ffffff14;
+  color: white;
+}
+
+.logisticaLote .apCabecalho button.ghost:hover:not(:disabled) {
+  background: #ffffff24;
+}
+
+@media (max-width: 600px) {
+  .logisticaLote.comprasWizard .comprasEtapas {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

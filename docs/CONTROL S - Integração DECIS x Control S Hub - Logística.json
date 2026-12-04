@@ -1,0 +1,519 @@
+{
+  "name": "CONTROL S - Integração DECIS x Control S Hub - Logística",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "Integracao Logistica DECIS x Control S Hub\\n\\nFluxos ativos:\\n- NF-e -> logistica_notas_fiscais\\n- Produtos NF-e -> logistica_notas_itens\\n- MDF-e ERP -> logistica_mdfes\\n- MDF-e x NF-e -> logistica_mdfe_notas\\n- MDF-e autorizado no Hub -> VDNOTAC/VDNOTAELETRONICA/VDNOTAMDFE e filhos no DECIS\\n\\nAntes de gravar no PostgreSQL, cada fluxo passa por limpeza de textos para remover NUL/control chars e espacos finais vindos do DECIS.\\n\\nO retorno HUB -> ERP so busca MDF-e autorizado, liberado para ERP e ainda nao integrado; depois da gravacao no DECIS, marca enviado_erp no Hub.",
+        "height": 300,
+        "width": 520,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1520,
+        -360
+      ],
+      "id": "d2d2a028-ce42-4e88-9574-cb9f91806290",
+      "name": "Observações"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -1520,
+        80
+      ],
+      "id": "6e3e97e5-80ab-4007-b725-1bbc671c85ed",
+      "name": "Agendado para executar a cada 30 Minutos"
+    },
+    {
+      "parameters": {
+        "jsCode": "const hoje = new Date();\n\nfunction formatarDataSql(data) {\n  const ano = data.getFullYear();\n  const mes = String(data.getMonth() + 1).padStart(2, '0');\n  const dia = String(data.getDate()).padStart(2, '0');\n  const hora = String(data.getHours()).padStart(2, '0');\n  const minuto = String(data.getMinutes()).padStart(2, '0');\n  const segundo = String(data.getSeconds()).padStart(2, '0');\n\n  return `${ano}-${mes}-${dia} ${hora}:${minuto}:${segundo}`;\n}\n\nconst dataInicial = new Date(\n  hoje.getFullYear(),\n  hoje.getMonth(),\n  hoje.getDate() - 1,\n  0,\n  0,\n  0\n);\n\nconst cfopsObraSql = [\n  1949, 5949,\n].join(',');\n\nconst cfopsVendaSql = [\n  5101, 5102, 5103, 5104, 5105, 5106, 5109, 5110,\n  5111, 5112, 5113, 5114, 5115, 5922, 5118,\n  5119, 5120, 5122, 5123, 5124, 5125, 5401, 5402,\n  5403, 5405, 5655, 5656, 6101, 6102, 6103, 6104,\n  6105, 6106, 6107, 6108, 6109, 6110, 6111, 6112,\n  6113, 6114, 6115, 6922, 6118, 6119, 6120,\n  6122, 6123, 6124, 6125, 6401, 6402, 6403, 6404,\n  6655, 6656,\n].join(',');\n\nconst cfopsDevolucaoSql = [\n  1201, 1202, 1410, 1411, 2201, 2202, 2410, 2411, 1949, 2949,\n].join(',');\n\nconst cfopsServicoSql = [\n  5303, 5933, 6933,\n].join(',');\n\nconst cfopsTodosSql = [\n  cfopsVendaSql,\n  cfopsObraSql,\n  cfopsDevolucaoSql,\n  cfopsServicoSql,\n].filter(Boolean).join(',');\n\nreturn [\n  {\n    json: {\n      empresaId: 1,\n      dataInicialSql: formatarDataSql(dataInicial),\n      dataFinalSql: formatarDataSql(hoje),\n      cfopsObraSql,\n      cfopsVendaSql,\n      cfopsDevolucaoSql,\n      cfopsServicoSql,\n      cfopsTodosSql,\n      origemIntegracaoSql: 'DECIS_SQL_SERVER',\n    },\n  },\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1240,
+        80
+      ],
+      "id": "3bd1c3fe-3d6f-4210-9d78-4901ed0536d2",
+      "name": "Configura os Parametros"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  CAST(NC.EMPRESA AS BIGINT) AS EMPRESA_ID,\n  CAST(NC.FILIAL AS VARCHAR(60)) AS LOJA_EMITENTE,\n  CAST(NC.PESSOA AS BIGINT) AS PESSOA_DECIS,\n  CAST(NC.MOVIMENTACAO_FISCAL AS INT) AS MOVIMENTACAO_FISCAL_DECIS,\n  RTRIM(ISNULL(NC.SERIE, '')) AS SERIE,\n  CONVERT(VARCHAR(40), NC.NOTA_FISCAL) AS NUMERO,\n  NULLIF(\n    CONVERT(VARCHAR(80), ISNULL(PED.PEDIDO, 0)),\n    '0'\n  ) AS NUMERO_PEDIDO,\n  CONVERT(VARCHAR(10), NC.DATA_EMISSAO, 120) AS DATA_EMISSAO,\n  CASE\n    WHEN NE.CODIGORETORNO IS NOT NULL\n      THEN NE.DATAHORAALTERACAO\n    ELSE NULL\n  END AS DATA_HORA_AUTORIZACAO,\n  CASE\n    WHEN ISNULL(NC.FLAG_CANCELADO, 'N') = 'S'\n      THEN 'cancelado'\n    ELSE 'autorizado'\n  END AS SITUACAO_DOCUMENTO,\n  NULLIF(\n    RTRIM(ISNULL(NE.CHAVEACESSO, '')),\n    ''\n  ) AS CHAVE_ACESSO,\n  COALESCE(\n    NULLIF(\n      RTRIM(ISNULL(FE.RAZAO_SOCIAL, '')) +\n      ' (' +\n      RTRIM(ISNULL(FE.DESCRICAO, '')) +\n      ')',\n      ' ()'\n    ),\n    NULLIF(\n      RTRIM(ISNULL(FE.FANTASIA, '')),\n      ''\n    ),\n    'LOJA DECIS'\n  ) AS NOME_LOJA_EMITENTE,\n  COALESCE(\n    NULLIF(\n      RTRIM(ISNULL(FE.CNPJ, '')),\n      ''\n    ),\n    '00000000000000'\n  ) AS CNPJ_LOJA_EMITENTE,\n  ISNULL(NC.NOMEPESSOA, '') AS NOME_CLIENTE,\n  NULLIF(\n    RTRIM(ISNULL(NC.CNPJ, '')),\n    ''\n  ) AS DOCUMENTO_CLIENTE,\n  ISNULL(NC.CEP, '') AS CEP_CLIENTE,\n  ISNULL(NC.MUNICIPIO, '') AS MUNICIPIO_CLIENTE,\n  ISNULL(NC.BAIRRO, '') AS BAIRRO_CLIENTE,\n  ISNULL(NC.UF, '') AS UF_CLIENTE,\n  ISNULL(END_ENTREGA.CEP, '') AS CEP_LOCAL_ENTREGA,\n  ISNULL(END_ENTREGA.BAIRRO, '') AS BAIRRO_LOCAL_ENTREGA,\n  ISNULL(END_ENTREGA.UF, '') AS UF_LOCAL_ENTREGA,\n  ISNULL(\n    END_ENTREGA.NOMEMUNICIPIO,\n    ''\n  ) AS CIDADE_LOCAL_ENTREGA,\n  CASE\n    WHEN END_ENTREGA.FLAGPERFIL = 1\n      THEN 'Retirada'\n    WHEN END_ENTREGA.FLAGPERFIL = 2\n      THEN 'Endereço de entrega'\n    WHEN END_ENTREGA.FLAGPERFIL = 3\n      THEN 'Obra'\n    ELSE 'Outro'\n  END AS TIPO_ENTREGA,\n  NULLIF(\n    RTRIM(ISNULL(PV.NOME, '')),\n    ''\n  ) AS NOME_VENDEDOR,\n  CONVERT(\n    NUMERIC(15, 2),\n    CASE\n      WHEN NC.MOVIMENTACAO_FISCAL IN (\n        {{ $(\"Configura os Parametros\").item.json.cfopsObraSql || \"0\" }}\n      )\n        THEN 0\n      WHEN NC.MOVIMENTACAO_FISCAL IN (\n        {{ $(\"Configura os Parametros\").item.json.cfopsDevolucaoSql || \"0\" }}\n      )\n        THEN ABS(ISNULL(NC.VALOR_TOTAL, 0)) * -1\n      ELSE ABS(ISNULL(NC.VALOR_TOTAL, 0))\n    END\n  ) AS VALOR_TOTAL,\n\n  CONVERT(\n    NUMERIC(18, 6),\n    ISNULL(INFO_VOLUMES.PESO_TOTAL, 0)\n  ) AS PESO_TOTAL,\n  CONVERT(\n    NUMERIC(18, 6),\n    ISNULL(INFO_VOLUMES.CUBAGEM_TOTAL, 0)\n  ) AS CUBAGEM_TOTAL,\n  CONVERT(\n    NUMERIC(15, 4),\n    ISNULL(INFO_VOLUMES.QUANTIDADE_TOTAL, 0)\n  ) AS QUANTIDADE_VOLUMES,\n  '{{ $(\"Configura os Parametros\").item.json.origemIntegracaoSql || \"DECIS_SQL_SERVER\" }}'\n    AS ORIGEM_INTEGRACAO,\n  GETDATE() AS ALTERADO_EM,\n\n  NULL AS CODIGO_MUNICIPIO_CLIENTE,\n  NULL AS CODIGO_MUNICIPIO_LOCAL_ENTREGA,\n  NULL AS STATUS_LOGISTICO\n\nFROM VDNOTAC NC WITH (NOLOCK)\n\nLEFT JOIN CGFILIAL FE WITH (NOLOCK)\n  ON NC.EMPRESA = FE.EMPRESA\n AND NC.FILIAL = FE.FILIAL\n\nLEFT JOIN VDNOTAENDERECO END_ENTREGA WITH (NOLOCK)\n  ON NC.EMPRESA = END_ENTREGA.EMPRESA\n AND NC.FILIAL = END_ENTREGA.FILIAL\n AND NC.ENTRADA_SAIDA = END_ENTREGA.ENTRADA_SAIDA\n AND NC.PESSOA = END_ENTREGA.PESSOA\n AND NC.NOTA_FISCAL = END_ENTREGA.NOTA_FISCAL\n AND NC.SERIE = END_ENTREGA.SERIE\n\nOUTER APPLY (\n  SELECT TOP 1\n    PVC.EMPRESA,\n    PVC.FILIAL,\n    PVC.PEDIDO,\n    PVC.PESSOA,\n    COALESCE(\n      PVC.DEPARTAMENTOVENDEDOR,\n      PVC.DEPARTAMENTO\n    ) AS DEPARTAMENTO,\n    PVC.VENDEDOR\n  FROM VDPVENDAC PVC WITH (NOLOCK)\n  WHERE PVC.EMPRESA = NC.EMPRESA\n    AND PVC.PEDIDOSEQUENCIAL = NC.PEDIDO\n  ORDER BY\n    PVC.PEDIDO DESC\n) PED\n\nLEFT JOIN CGPESSOA PV WITH (NOLOCK)\n  ON ISNULL(PED.VENDEDOR, NC.VENDEDOR) = PV.PESSOA\n\nOUTER APPLY (\n  SELECT\n    SUM(\n      COALESCE(VNI.QUANTIDADE, 0) *\n      COALESCE(CEI.PESO, 0)\n    ) AS PESO_TOTAL,\n    SUM(\n      VNI.QUANTIDADE\n    ) AS QUANTIDADE_TOTAL,\n    SUM(\n      (\n        CAST(\n          COALESCE(CEI.ALTURAEMBALADO, 0)\n          AS NUMERIC(18, 6)\n        ) / 1000.0\n      )\n      *\n      (\n        CAST(\n          COALESCE(CEI.LARGURAEMBALADO, 0)\n          AS NUMERIC(18, 6)\n        ) / 1000.0\n      )\n      *\n      (\n        CAST(\n          COALESCE(CEI.PROFUNDIDADEEMBALADO, 0)\n          AS NUMERIC(18, 6)\n        ) / 1000.0\n      )\n    ) AS CUBAGEM_TOTAL\n  FROM VDNOTAI VNI WITH (NOLOCK)\n\n  LEFT JOIN CEITEM CEI WITH (NOLOCK)\n    ON VNI.EMPRESA = CEI.EMPRESA\n   AND VNI.ITEM = CEI.ITEM\n\n  WHERE VNI.EMPRESA = NC.EMPRESA\n    AND VNI.FILIAL = NC.FILIAL\n    AND VNI.ENTRADA_SAIDA = NC.ENTRADA_SAIDA\n    AND VNI.PESSOA = NC.PESSOA\n    AND VNI.NOTA_FISCAL = NC.NOTA_FISCAL\n    AND ISNULL(VNI.SERIE, '') = ISNULL(NC.SERIE, '')\n) INFO_VOLUMES\n\nOUTER APPLY (\n  SELECT TOP 1\n    NE1.CODIGORETORNO,\n    NE1.CHAVEACESSO,\n    NE1.DATAHORAALTERACAO\n  FROM VDNOTAELETRONICA NE1 WITH (NOLOCK)\n  WHERE NC.EMPRESA = NE1.EMPRESA\n    AND NC.FILIAL = NE1.FILIAL\n    AND NC.ENTRADA_SAIDA = NE1.ENTRADA_SAIDA\n    AND NC.PESSOA = NE1.PESSOA\n    AND NC.NOTA_FISCAL = NE1.NOTA_FISCAL\n    AND ISNULL(NE1.SERIE, '') = ISNULL(NC.SERIE, '')\n  ORDER BY\n    NE1.DATAHORAALTERACAO DESC\n) NE\n\nWHERE NC.DATA_EMISSAO BETWEEN '{{ $(\"Configura os Parametros\").item.json.dataInicialSql }}'\n                          AND '{{ $(\"Configura os Parametros\").item.json.dataFinalSql }}'\n  AND NC.MOVIMENTACAO_FISCAL IN (\n    {{ $(\"Configura os Parametros\").item.json.cfopsTodosSql || \"0\" }}\n  )\n  AND UPPER(\n    LTRIM(\n      RTRIM(\n        ISNULL(NC.SERIE, '')\n      )\n    )\n  ) <> 'Y';\n",
+        "options": {}
+      },
+      "id": "fc9a48e5-2e56-4379-9f0a-36c1d08c3b86",
+      "name": "DECIS - Buscar NF-e Logistica",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1,
+      "position": [
+        -920,
+        -320
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "1QFOYPjgbCONKzC7",
+          "name": "Conexão Decis"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "function limparValor(valor) {\n  if (valor === null || valor === undefined) return valor;\n\n  if (typeof valor === 'string') {\n    return valor\n      .replace(/\\u0000/g, '')\n      .replace(/[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g, '')\n      .trim();\n  }\n\n  return valor;\n}\n\nfunction limparProfundo(valor) {\n  if (Array.isArray(valor)) {\n    return valor.map(limparProfundo);\n  }\n\n  if (valor && typeof valor === 'object') {\n    return Object.fromEntries(\n      Object.entries(valor).map(([chave, item]) => [chave, limparProfundo(item)])\n    );\n  }\n\n  return limparValor(valor);\n}\n\nreturn items.map((item) => ({\n  json: limparProfundo(item.json),\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -560,
+        -320
+      ],
+      "id": "e97943e9-cf95-4b92-8f43-283fba56b6ba",
+      "name": "Limpar NF-e antes de gravar"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- INSERT 1 - NOTAS FISCAIS NO CONTROL S HUB\n-- ============================================================\n\nINSERT INTO public.logistica_notas_fiscais (\n  empresa_id, loja_emitente, serie, numero, chave_acesso, nome_loja_emitente,\n  numero_pedido, data_emissao, data_hora_autorizacao, situacao_documento,\n  cnpj_loja_emitente, nome_cliente, documento_cliente, cep_cliente,\n  municipio_cliente, codigo_municipio_cliente, bairro_cliente, uf_cliente,\n  cep_local_entrega, bairro_local_entrega, uf_local_entrega, cidade_local_entrega,\n  codigo_municipio_local_entrega, tipo_entrega, nome_vendedor, valor_total,\n  peso_total, cubagem_total, quantidade_volumes, origem_integracao,\n  payload_integracao, conteudo_xml, data_integracao_xml, observacoes,\n  status_logistico, alterado_em\n) VALUES (\n  {{ $json.EMPRESA_ID }},\n  {{ $json.LOJA_EMITENTE ? \"'\" + String($json.LOJA_EMITENTE).replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }},\n  {{ $json.SERIE ? \"'\" + String($json.SERIE).replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }},\n  {{ $json.NUMERO ? \"'\" + String($json.NUMERO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.CHAVE_ACESSO ? \"'\" + String($json.CHAVE_ACESSO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.NOME_LOJA_EMITENTE ? \"'\" + String($json.NOME_LOJA_EMITENTE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.NUMERO_PEDIDO ? \"'\" + String($json.NUMERO_PEDIDO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.DATA_EMISSAO ? \"'\" + new Date($json.DATA_EMISSAO).toISOString() + \"'::TIMESTAMPTZ\" : \"NULL\" }},\n  {{ $json.DATA_HORA_AUTORIZACAO ? \"'\" + new Date($json.DATA_HORA_AUTORIZACAO).toISOString() + \"'::TIMESTAMPTZ\" : \"NULL\" }},\n  {{ $json.SITUACAO_DOCUMENTO ? \"'\" + String($json.SITUACAO_DOCUMENTO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.CNPJ_LOJA_EMITENTE ? \"'\" + String($json.CNPJ_LOJA_EMITENTE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.NOME_CLIENTE ? \"'\" + String($json.NOME_CLIENTE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.DOCUMENTO_CLIENTE ? \"'\" + String($json.DOCUMENTO_CLIENTE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.CEP_CLIENTE ? \"'\" + String($json.CEP_CLIENTE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.MUNICIPIO_CLIENTE ? \"'\" + String($json.MUNICIPIO_CLIENTE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.CODIGO_MUNICIPIO_CLIENTE ? \"'\" + String($json.CODIGO_MUNICIPIO_CLIENTE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.BAIRRO_CLIENTE ? \"'\" + String($json.BAIRRO_CLIENTE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.UF_CLIENTE ? \"'\" + String($json.UF_CLIENTE).replaceAll(\"'\", \"''\").toUpperCase().slice(0, 2) + \"'\" : \"NULL\" }},\n  {{ $json.CEP_LOCAL_ENTREGA ? \"'\" + String($json.CEP_LOCAL_ENTREGA).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.BAIRRO_LOCAL_ENTREGA ? \"'\" + String($json.BAIRRO_LOCAL_ENTREGA).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.UF_LOCAL_ENTREGA ? \"'\" + String($json.UF_LOCAL_ENTREGA).replaceAll(\"'\", \"''\").toUpperCase().slice(0, 2) + \"'\" : \"NULL\" }},\n  {{ $json.CIDADE_LOCAL_ENTREGA ? \"'\" + String($json.CIDADE_LOCAL_ENTREGA).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.CODIGO_MUNICIPIO_LOCAL_ENTREGA ? \"'\" + String($json.CODIGO_MUNICIPIO_LOCAL_ENTREGA).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.TIPO_ENTREGA ? \"'\" + String($json.TIPO_ENTREGA).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.NOME_VENDEDOR ? \"'\" + String($json.NOME_VENDEDOR).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.VALOR_TOTAL ?? 0 }},\n  {{ $json.PESO_TOTAL ?? 0 }},\n  {{ $json.CUBAGEM_TOTAL ?? 0 }},\n  {{ $json.QUANTIDADE_VOLUMES ?? 0 }},\n  'DECIS_SQL_SERVER',\n  {{ \"'\" + JSON.stringify($json).replaceAll(\"'\", \"''\") + \"'::JSONB\" }},\n  {{ $json.CONTEUDO_XML ? \"'\" + String($json.CONTEUDO_XML).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  NOW(),\n  {{ $json.OBSERVACOES ? \"'\" + String($json.OBSERVACOES).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.STATUS_LOGISTICO ? \"'\" + String($json.STATUS_LOGISTICO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.ALTERADO_EM ? \"'\" + new Date($json.ALTERADO_EM).toISOString() + \"'::TIMESTAMPTZ\" : \"NOW()\" }}\n)\nON CONFLICT (empresa_id, loja_emitente, serie, numero)\nDO UPDATE SET\n  chave_acesso = EXCLUDED.chave_acesso,\n  nome_loja_emitente = EXCLUDED.nome_loja_emitente,\n  numero_pedido = EXCLUDED.numero_pedido,\n  data_emissao = EXCLUDED.data_emissao,\n  data_hora_autorizacao = EXCLUDED.data_hora_autorizacao,\n  situacao_documento = EXCLUDED.situacao_documento,\n  cnpj_loja_emitente = EXCLUDED.cnpj_loja_emitente,\n  nome_cliente = EXCLUDED.nome_cliente,\n  documento_cliente = EXCLUDED.documento_cliente,\n  cep_cliente = EXCLUDED.cep_cliente,\n  municipio_cliente = EXCLUDED.municipio_cliente,\n  codigo_municipio_cliente = EXCLUDED.codigo_municipio_cliente,\n  bairro_cliente = EXCLUDED.bairro_cliente,\n  uf_cliente = EXCLUDED.uf_cliente,\n  cep_local_entrega = EXCLUDED.cep_local_entrega,\n  bairro_local_entrega = EXCLUDED.bairro_local_entrega,\n  uf_local_entrega = EXCLUDED.uf_local_entrega,\n  cidade_local_entrega = EXCLUDED.cidade_local_entrega,\n  codigo_municipio_local_entrega = EXCLUDED.codigo_municipio_local_entrega,\n  tipo_entrega = EXCLUDED.tipo_entrega,\n  nome_vendedor = EXCLUDED.nome_vendedor,\n  valor_total = EXCLUDED.valor_total,\n  peso_total = EXCLUDED.peso_total,\n  cubagem_total = EXCLUDED.cubagem_total,\n  quantidade_volumes = EXCLUDED.quantidade_volumes,\n  origem_integracao = EXCLUDED.origem_integracao,\n  payload_integracao = EXCLUDED.payload_integracao,\n  conteudo_xml = EXCLUDED.conteudo_xml,\n  data_integracao_xml = EXCLUDED.data_integracao_xml,\n  observacoes = EXCLUDED.observacoes,\n  status_logistico = EXCLUDED.status_logistico,\n  alterado_em = EXCLUDED.alterado_em,\n  excluido = FALSE;\n\n-- ============================================================",
+        "options": {}
+      },
+      "id": "ddef3ca6-9a01-4cff-aa37-c12419b05358",
+      "name": "Control S Hub - Upsert logistica_notas_fiscais",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        -200,
+        -320
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Da8O7pSkgsWNeykd",
+          "name": "Control S Hub"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  NC.NOTA_FISCAL AS NUMERO,\n  RTRIM(ISNULL(NC.SERIE, '')) AS SERIE,\n  CAST(NC.EMPRESA AS BIGINT) AS EMPRESA_ID,\n  CAST(NC.FILIAL AS VARCHAR(60)) AS LOJA_EMITENTE,\n  NC.MOVIMENTACAO_FISCAL AS CFOP,\n  NI.SEQUENCIA AS SEQUENCIA_ITEM,\n  NI.ITEM AS CODIGO_PRODUTO,\n\n  COALESCE(\n    NULLIF(RTRIM(NI.DESCRICAO), ''),\n    NULLIF(RTRIM(I.DESCRICAO), ''),\n    'SEM DESCRICAO'\n  ) AS DESCRICAO_PRODUTO,\n\n  CONVERT(\n    NUMERIC(15, 4),\n    ISNULL(NI.QUANTIDADE, 0)\n  ) AS QUANTIDADE,\n\n  CONVERT(\n    NUMERIC(15, 2),\n    ISNULL(NI.VALOR_TOTAL, 0)\n  ) AS VALOR_TOTAL_ITEM,\n\n  CONVERT(\n    NUMERIC(18, 6),\n    COALESCE(I.PESO, 0)\n  ) AS PESO_UNITARIO,\n\n  CONVERT(\n    NUMERIC(18, 6),\n    COALESCE(NI.QUANTIDADE, 0) * COALESCE(I.PESO, 0)\n  ) AS PESO_TOTAL_ITEM,\n\n  CONVERT(\n    NUMERIC(18, 6),\n    (CAST(COALESCE(I.ALTURAEMBALADO, 0) AS NUMERIC(18, 6)) / 1000.0) *\n    (CAST(COALESCE(I.LARGURAEMBALADO, 0) AS NUMERIC(18, 6)) / 1000.0) *\n    (CAST(COALESCE(I.PROFUNDIDADEEMBALADO, 0) AS NUMERIC(18, 6)) / 1000.0) *\n    COALESCE(NI.QUANTIDADE, 0)\n  ) AS CUBAGEM_TOTAL_ITEM,\n\n  GETDATE() AS ALTERADO_EM,\n\n  RTRIM(\n    COALESCE(\n      NULLIF(NI.UNIDADE, ''),\n      NULLIF(I.UNIDADE, '')\n    )\n  ) AS UNIDADE_MEDIDA,\n\n  RTRIM(CB.CODIGOBARRAS) AS EAN_GTIN,\n\n  NULLIF(\n    RTRIM(I.CODIGONCM),\n    ''\n  ) AS NCM\n\nFROM VDNOTAC NC WITH (NOLOCK)\n\nINNER JOIN VDNOTAI NI WITH (NOLOCK)\n  ON NC.EMPRESA = NI.EMPRESA\n AND NC.FILIAL = NI.FILIAL\n AND NC.ENTRADA_SAIDA = NI.ENTRADA_SAIDA\n AND NC.PESSOA = NI.PESSOA\n AND NC.NOTA_FISCAL = NI.NOTA_FISCAL\n AND NC.SERIE = NI.SERIE\n\nLEFT JOIN CEITEM I WITH (NOLOCK)\n  ON NI.EMPRESA = I.EMPRESA\n AND NI.ITEM = I.ITEM\n\nOUTER APPLY (\n  SELECT TOP 1\n    CEB.CODIGOBARRAS\n  FROM CECODIGOBARRAS CEB WITH (NOLOCK)\n  WHERE CEB.EMPRESA = NI.EMPRESA\n    AND CEB.ITEM = NI.ITEM\n    AND CEB.FLAGTIPO = 2\n    AND NULLIF(RTRIM(CEB.CODIGOBARRAS), '') IS NOT NULL\n  ORDER BY\n    CEB.CODIGOBARRAS\n) CB\n\nWHERE NC.DATA_EMISSAO BETWEEN '{{ $(\"Configura os Parametros\").item.json.dataInicialSql }}'\n                          AND '{{ $(\"Configura os Parametros\").item.json.dataFinalSql }}'\n\n  AND NC.MOVIMENTACAO_FISCAL IN (\n    {{ $(\"Configura os Parametros\").item.json.cfopsTodosSql || \"0\" }}\n  )\n\n  AND UPPER(\n    LTRIM(\n      RTRIM(\n        ISNULL(NC.SERIE, '')\n      )\n    )\n  ) <> 'Y';\n",
+        "options": {}
+      },
+      "id": "f7fc9493-59a0-4d52-b10b-d08216ae8f40",
+      "name": "DECIS - Buscar Produtos das NF-e",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1,
+      "position": [
+        -920,
+        -80
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "1QFOYPjgbCONKzC7",
+          "name": "Conexão Decis"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "function limparValor(valor) {\n  if (valor === null || valor === undefined) return valor;\n\n  if (typeof valor === 'string') {\n    return valor\n      .replace(/\\u0000/g, '')\n      .replace(/[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g, '')\n      .trim();\n  }\n\n  return valor;\n}\n\nfunction limparProfundo(valor) {\n  if (Array.isArray(valor)) {\n    return valor.map(limparProfundo);\n  }\n\n  if (valor && typeof valor === 'object') {\n    return Object.fromEntries(\n      Object.entries(valor).map(([chave, item]) => [chave, limparProfundo(item)])\n    );\n  }\n\n  return limparValor(valor);\n}\n\nreturn items.map((item) => ({\n  json: limparProfundo(item.json),\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -560,
+        -80
+      ],
+      "id": "e82362a8-7614-4251-b2af-ad669eb15639",
+      "name": "Limpar Produtos antes de gravar"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- INSERT 2 - PRODUTOS / ITENS DAS NOTAS NO CONTROL S HUB\n-- ============================================================\n\nWITH nota AS (\n  SELECT id\n  FROM public.logistica_notas_fiscais\n  WHERE empresa_id = {{ $json.EMPRESA_ID }}\n    AND loja_emitente = {{ $json.LOJA_EMITENTE ? \"'\" + String($json.LOJA_EMITENTE).replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }}\n    AND serie = {{ $json.SERIE ? \"'\" + String($json.SERIE).replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }}\n    AND numero = {{ $json.NUMERO ? \"'\" + String($json.NUMERO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}\n  LIMIT 1\n)\nINSERT INTO public.logistica_notas_itens (\n  nota_id, loja_emitente, serie, numero, sequencia_item, codigo_produto,\n  descricao_produto, cfop, unidade_medida, ean_gtin, ncm, quantidade,\n  valor_total_item, peso_unitario, peso_total_item, cubagem_total_item,\n  payload_integracao, observacoes, alterado_em\n)\nSELECT\n  nota.id,\n  {{ $json.LOJA_EMITENTE ? \"'\" + String($json.LOJA_EMITENTE).replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }},\n  {{ $json.SERIE ? \"'\" + String($json.SERIE).replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }},\n  {{ $json.NUMERO ? \"'\" + String($json.NUMERO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.SEQUENCIA_ITEM ?? 1 }},\n  {{ $json.CODIGO_PRODUTO ? \"'\" + String($json.CODIGO_PRODUTO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.DESCRICAO_PRODUTO ? \"'\" + String($json.DESCRICAO_PRODUTO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.CFOP ? \"'\" + String($json.CFOP).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.UNIDADE_MEDIDA ? \"'\" + String($json.UNIDADE_MEDIDA).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.EAN_GTIN ? \"'\" + String($json.EAN_GTIN).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.NCM ? \"'\" + String($json.NCM).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.QUANTIDADE ?? 0 }},\n  {{ $json.VALOR_TOTAL_ITEM ?? 0 }},\n  {{ $json.PESO_UNITARIO ?? 0 }},\n  {{ $json.PESO_TOTAL_ITEM ?? 0 }},\n  {{ $json.CUBAGEM_TOTAL_ITEM ?? 0 }},\n  {{ \"'\" + JSON.stringify($json).replaceAll(\"'\", \"''\") + \"'::JSONB\" }},\n  {{ $json.OBSERVACOES ? \"'\" + String($json.OBSERVACOES).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.ALTERADO_EM ? \"'\" + new Date($json.ALTERADO_EM).toISOString() + \"'::TIMESTAMPTZ\" : \"NOW()\" }}\nFROM nota\nON CONFLICT (nota_id, sequencia_item)\nDO UPDATE SET\n  codigo_produto = EXCLUDED.codigo_produto,\n  descricao_produto = EXCLUDED.descricao_produto,\n  cfop = EXCLUDED.cfop,\n  unidade_medida = EXCLUDED.unidade_medida,\n  ean_gtin = EXCLUDED.ean_gtin,\n  ncm = EXCLUDED.ncm,\n  quantidade = EXCLUDED.quantidade,\n  valor_total_item = EXCLUDED.valor_total_item,\n  peso_unitario = EXCLUDED.peso_unitario,\n  peso_total_item = EXCLUDED.peso_total_item,\n  cubagem_total_item = EXCLUDED.cubagem_total_item,\n  payload_integracao = EXCLUDED.payload_integracao,\n  observacoes = EXCLUDED.observacoes,\n  alterado_em = EXCLUDED.alterado_em,\n  excluido = FALSE;\n\n-- ============================================================",
+        "options": {}
+      },
+      "id": "e0e036f3-fe16-4a1e-a95a-4e4be243c8d9",
+      "name": "Control S Hub - Upsert logistica_notas_itens",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        -200,
+        -80
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Da8O7pSkgsWNeykd",
+          "name": "Control S Hub"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  CAST(MDF.IDCARGAINT AS BIGINT) AS IDCARGAINT,\n  CAST(MDF.EMPRESA AS BIGINT) AS EMPRESA_ID,\n  CAST(MDF.FILIAL AS VARCHAR(60)) AS LOJA_EMITENTE_MDFE,\n  MDF.NOTA_FISCAL AS NUMERO_MDFE,\n  MDF.SERIE AS SERIE_MDFE,\n  '58' AS MODELO_MDFE,\n  VEI.MODELO AS MODELO_VEICULO,\n  MDF.DATAHORAINCLUSAO AS DATA_HORA_EMISSAO_MDFE,\n  MDF.UFCARREGAMENTO AS UF_CARREGAMENTO,\n  CID.UF AS UF_DESCARGA,\n  VEI.PLACA AS PLACA_VEICULO,\n  CON.NOMECONDUTOR AS MOTORISTA,\n  CON.CPF AS CPF_MOTORISTA,\n  ISNULL(DOC_AGG.QTD_NF_VINCULADA, 0) AS QUANTIDADE_NF_VINCULADA,\n  ISNULL(VALOR_NF_AGG.VALOR_TOTAL_NF, 0) AS VALOR_TOTAL,\n  ISNULL(DOC_AGG.PESO_TOTAL_CARGA, 0) AS PESO_TOTAL,\n  CAST(0 AS NUMERIC(15, 6)) AS CUBAGEM_TOTAL,\n  ISNULL(DOC_AGG.QTD_NF_VINCULADA, 0) AS QUANTIDADE_VOLUMES,\n  GETDATE() AS ALTERADO_EM,\n  CHAV.CHAVEACESSO AS CHAVE_ACESSO_MDFE,\n  FIL.RAZAO_SOCIAL AS NOME_LOJA_EMITENTE,\n  CASE\n    WHEN ISNULL(NC.FLAG_CANCELADO, 'N') = 'S' THEN 'cancelado'\n    WHEN NULLIF(RTRIM(ISNULL(CHAV.CHAVEACESSO, '')), '') IS NOT NULL THEN 'autorizado'\n    ELSE 'pendente'\n  END AS SITUACAO_MDFE,\n  CHAV.DATAHORAALTERACAO AS DATA_HORA_AUTORIZACAO_MDFE,\n  CHAV.PROTOCOLORETORNO AS PROTOCOLO_AUTORIZACAO,\n  CAST(NULL AS DATETIME) AS DATA_HORA_CANCELAMENTO,\n  CAST(NULL AS VARCHAR(80)) AS PROTOCOLO_CANCELAMENTO,\n  CAST(NULL AS DATETIME) AS DATA_HORA_ENCERRAMENTO,\n  CAST(NULL AS VARCHAR(80)) AS PROTOCOLO_ENCERRAMENTO,\n  CHAV.XMLAUTORIZADO AS CONTEUDO_XML_MDFE,\n  CAST(NULL AS VARCHAR(MAX)) AS OBSERVACOES\n\nFROM VDNotaMDFe MDF WITH (NOLOCK)\n\nLEFT JOIN PAVEICULO VEI WITH (NOLOCK)\n  ON MDF.VEICULO = VEI.VEICULO\n\nLEFT JOIN VDNOTAELETRONICA CHAV WITH (NOLOCK)\n  ON MDF.EMPRESA = CHAV.EMPRESA\n AND MDF.FILIAL = CHAV.FILIAL\n AND MDF.ENTRADA_SAIDA = CHAV.ENTRADA_SAIDA\n AND MDF.PESSOA = CHAV.PESSOA\n AND MDF.NOTA_FISCAL = CHAV.NOTA_FISCAL\n AND MDF.SERIE = CHAV.SERIE\n AND MDF.SEQUENCIA = CHAV.SEQUENCIA\n\nLEFT JOIN VDNOTAC NC WITH (NOLOCK)\n  ON MDF.EMPRESA = NC.EMPRESA\n AND MDF.FILIAL = NC.FILIAL\n AND MDF.ENTRADA_SAIDA = NC.ENTRADA_SAIDA\n AND MDF.PESSOA = NC.PESSOA\n AND MDF.NOTA_FISCAL = NC.NOTA_FISCAL\n AND MDF.SERIE = NC.SERIE\n\nLEFT JOIN CGFILIAL FIL WITH (NOLOCK)\n  ON MDF.EMPRESA = FIL.EMPRESA\n AND MDF.FILIAL = FIL.FILIAL\n\nOUTER APPLY (\n  SELECT TOP 1\n    C.NOMECONDUTOR,\n    C.CPF\n  FROM VDNotaMDFeCondutor C WITH (NOLOCK)\n  WHERE C.EMPRESA = MDF.EMPRESA\n    AND C.FILIAL = MDF.FILIAL\n    AND C.ENTRADA_SAIDA = MDF.ENTRADA_SAIDA\n    AND C.PESSOA = MDF.PESSOA\n    AND C.NOTA_FISCAL = MDF.NOTA_FISCAL\n    AND C.SERIE = MDF.SERIE\n    AND C.SEQUENCIA = MDF.SEQUENCIA\n  ORDER BY\n    C.SEQUENCIACONDUTOR\n) CON\n\nOUTER APPLY (\n  SELECT TOP 1\n    D.MUNICIPIO\n  FROM VDNotaMDFeDescarregamento D WITH (NOLOCK)\n  WHERE D.EMPRESA = MDF.EMPRESA\n    AND D.FILIAL = MDF.FILIAL\n    AND D.ENTRADA_SAIDA = MDF.ENTRADA_SAIDA\n    AND D.PESSOA = MDF.PESSOA\n    AND D.NOTA_FISCAL = MDF.NOTA_FISCAL\n    AND D.SERIE = MDF.SERIE\n    AND D.SEQUENCIA = MDF.SEQUENCIA\n  ORDER BY\n    D.SEQUENCIADESCARREGAMENTO\n) DES\n\nLEFT JOIN CGCIDADE CID WITH (NOLOCK)\n  ON DES.MUNICIPIO = CID.CIDADE\n\nOUTER APPLY (\n  SELECT\n    COUNT(DISTINCT DOC2.NOTAFISCALDOCUMENTO) AS QTD_NF_VINCULADA,\n    SUM(ISNULL(DOC2.PESOCARGA, 0)) AS PESO_TOTAL_CARGA\n  FROM VDNotaMDFeDocumento DOC2 WITH (NOLOCK)\n  WHERE DOC2.EMPRESA = MDF.EMPRESA\n    AND DOC2.FILIAL = MDF.FILIAL\n    AND DOC2.ENTRADA_SAIDA = MDF.ENTRADA_SAIDA\n    AND DOC2.PESSOA = MDF.PESSOA\n    AND DOC2.NOTA_FISCAL = MDF.NOTA_FISCAL\n    AND DOC2.SERIE = MDF.SERIE\n    AND DOC2.SEQUENCIA = MDF.SEQUENCIA\n) DOC_AGG\n\nOUTER APPLY (\n  SELECT\n    SUM(ISNULL(NCV.VALOR_TOTAL, 0)) AS VALOR_TOTAL_NF\n  FROM VDNotaMDFeDocumento DOC WITH (NOLOCK)\n  INNER JOIN VDNOTAC NCV WITH (NOLOCK)\n    ON NCV.EMPRESA = DOC.EMPRESA\n   AND NCV.FILIAL = DOC.FILIAL\n   AND NCV.ENTRADA_SAIDA = DOC.ENTRADA_SAIDA\n   AND NCV.PESSOA = DOC.PESSOA\n   AND NCV.NOTA_FISCAL = DOC.NOTAFISCALDOCUMENTO\n  WHERE DOC.EMPRESA = MDF.EMPRESA\n    AND DOC.FILIAL = MDF.FILIAL\n    AND DOC.ENTRADA_SAIDA = MDF.ENTRADA_SAIDA\n    AND DOC.PESSOA = MDF.PESSOA\n    AND DOC.NOTA_FISCAL = MDF.NOTA_FISCAL\n    AND DOC.SERIE = MDF.SERIE\n    AND DOC.SEQUENCIA = MDF.SEQUENCIA\n) VALOR_NF_AGG\n\nWHERE COALESCE(CHAV.DATAHORAALTERACAO, MDF.DATAHORAALTERACAO, MDF.DATAHORAINCLUSAO)\n      BETWEEN '{{ $(\"Configura os Parametros\").item.json.dataInicialSql }}'\n          AND '{{ $(\"Configura os Parametros\").item.json.dataFinalSql }}';\n",
+        "options": {}
+      },
+      "id": "2afc5899-1b6d-45d9-b77f-9181546c09fe",
+      "name": "DECIS - Buscar MDF-e Logistica",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1,
+      "position": [
+        -920,
+        160
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "1QFOYPjgbCONKzC7",
+          "name": "Conexão Decis"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "function limparValor(valor) {\n  if (valor === null || valor === undefined) return valor;\n\n  if (typeof valor === 'string') {\n    return valor\n      .replace(/\\u0000/g, '')\n      .replace(/[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g, '')\n      .trim();\n  }\n\n  return valor;\n}\n\nfunction limparProfundo(valor) {\n  if (Array.isArray(valor)) {\n    return valor.map(limparProfundo);\n  }\n\n  if (valor && typeof valor === 'object') {\n    return Object.fromEntries(\n      Object.entries(valor).map(([chave, item]) => [chave, limparProfundo(item)])\n    );\n  }\n\n  return limparValor(valor);\n}\n\nreturn items.map((item) => ({\n  json: limparProfundo(item.json),\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -560,
+        160
+      ],
+      "id": "a79c7961-bed8-4423-b452-021399b78233",
+      "name": "Limpar MDF-e antes de gravar"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- INSERT 3 - MDF-E DO ERP NO CONTROL S HUB\n-- ============================================================\n\nINSERT INTO public.logistica_mdfes (\n  empresa_id, loja_emitente, serie, numero, modelo, chave_acesso,\n  nome_loja_emitente, data_hora_emissao, uf_carregamento, uf_descarga,\n  placa_veiculo, motorista, cpf_motorista, valor_total, peso_total,\n  cubagem_total, quantidade_volumes, situacao_mdfe, data_hora_autorizacao,\n  protocolo_autorizacao, data_hora_cancelamento, protocolo_cancelamento,\n  data_hora_encerramento, protocolo_encerramento, origem_integracao,\n  payload_integracao, conteudo_xml, data_integracao_xml, observacoes,\n  alterado_em\n) VALUES (\n  {{ $json.EMPRESA_ID }},\n  {{ $json.LOJA_EMITENTE_MDFE ? \"'\" + String($json.LOJA_EMITENTE_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }},\n  {{ $json.SERIE_MDFE ? \"'\" + String($json.SERIE_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }},\n  {{ $json.NUMERO_MDFE ? \"'\" + String($json.NUMERO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.MODELO_MDFE ? \"'\" + String($json.MODELO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"'58'\" }},\n  {{ $json.CHAVE_ACESSO_MDFE ? \"'\" + String($json.CHAVE_ACESSO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.NOME_LOJA_EMITENTE ? \"'\" + String($json.NOME_LOJA_EMITENTE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.DATA_HORA_EMISSAO_MDFE ? \"'\" + new Date($json.DATA_HORA_EMISSAO_MDFE).toISOString() + \"'::TIMESTAMPTZ\" : \"NULL\" }},\n  {{ $json.UF_CARREGAMENTO ? \"'\" + String($json.UF_CARREGAMENTO).replaceAll(\"'\", \"''\").toUpperCase().slice(0, 2) + \"'\" : \"NULL\" }},\n  {{ $json.UF_DESCARGA ? \"'\" + String($json.UF_DESCARGA).replaceAll(\"'\", \"''\").toUpperCase().slice(0, 2) + \"'\" : \"NULL\" }},\n  {{ $json.PLACA_VEICULO ? \"'\" + String($json.PLACA_VEICULO).replaceAll(\"'\", \"''\").toUpperCase() + \"'\" : \"NULL\" }},\n  {{ $json.MOTORISTA ? \"'\" + String($json.MOTORISTA).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.CPF_MOTORISTA ? \"'\" + String($json.CPF_MOTORISTA).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.VALOR_TOTAL ?? 0 }},\n  {{ $json.PESO_TOTAL ?? 0 }},\n  {{ $json.CUBAGEM_TOTAL ?? 0 }},\n  {{ $json.QUANTIDADE_VOLUMES ?? 0 }},\n  {{ $json.SITUACAO_MDFE ? \"'\" + String($json.SITUACAO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.DATA_HORA_AUTORIZACAO_MDFE ? \"'\" + new Date($json.DATA_HORA_AUTORIZACAO_MDFE).toISOString() + \"'::TIMESTAMPTZ\" : \"NULL\" }},\n  {{ $json.PROTOCOLO_AUTORIZACAO ? \"'\" + String($json.PROTOCOLO_AUTORIZACAO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.DATA_HORA_CANCELAMENTO ? \"'\" + new Date($json.DATA_HORA_CANCELAMENTO).toISOString() + \"'::TIMESTAMPTZ\" : \"NULL\" }},\n  {{ $json.PROTOCOLO_CANCELAMENTO ? \"'\" + String($json.PROTOCOLO_CANCELAMENTO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.DATA_HORA_ENCERRAMENTO ? \"'\" + new Date($json.DATA_HORA_ENCERRAMENTO).toISOString() + \"'::TIMESTAMPTZ\" : \"NULL\" }},\n  {{ $json.PROTOCOLO_ENCERRAMENTO ? \"'\" + String($json.PROTOCOLO_ENCERRAMENTO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  'DECIS_SQL_SERVER',\n  {{ \"'\" + JSON.stringify(Object.fromEntries(Object.entries($json).map(([chave, valor]) => [chave, typeof valor === \"string\" ? valor.replace(/\\u0000/g, \"\").replace(/[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g, \"\").trim() : valor]))).replaceAll(\"'\", \"''\") + \"'::JSONB\" }},\n  {{ $json.CONTEUDO_XML_MDFE ? \"'\" + String($json.CONTEUDO_XML_MDFE).replace(/\\u0000/g, \"\").replace(/[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g, \"\").trim().replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  NOW(),\n  {{ $json.OBSERVACOES ? \"'\" + String($json.OBSERVACOES).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }},\n  {{ $json.ALTERADO_EM ? \"'\" + new Date($json.ALTERADO_EM).toISOString() + \"'::TIMESTAMPTZ\" : \"NOW()\" }}\n)\nON CONFLICT (empresa_id, loja_emitente, serie, numero, modelo)\nDO UPDATE SET\n  chave_acesso = EXCLUDED.chave_acesso,\n  nome_loja_emitente = EXCLUDED.nome_loja_emitente,\n  data_hora_emissao = EXCLUDED.data_hora_emissao,\n  uf_carregamento = EXCLUDED.uf_carregamento,\n  uf_descarga = EXCLUDED.uf_descarga,\n  placa_veiculo = EXCLUDED.placa_veiculo,\n  motorista = EXCLUDED.motorista,\n  cpf_motorista = EXCLUDED.cpf_motorista,\n  valor_total = EXCLUDED.valor_total,\n  peso_total = EXCLUDED.peso_total,\n  cubagem_total = EXCLUDED.cubagem_total,\n  quantidade_volumes = EXCLUDED.quantidade_volumes,\n  situacao_mdfe = EXCLUDED.situacao_mdfe,\n  data_hora_autorizacao = EXCLUDED.data_hora_autorizacao,\n  protocolo_autorizacao = EXCLUDED.protocolo_autorizacao,\n  data_hora_cancelamento = EXCLUDED.data_hora_cancelamento,\n  protocolo_cancelamento = EXCLUDED.protocolo_cancelamento,\n  data_hora_encerramento = EXCLUDED.data_hora_encerramento,\n  protocolo_encerramento = EXCLUDED.protocolo_encerramento,\n  origem_integracao = EXCLUDED.origem_integracao,\n  payload_integracao = EXCLUDED.payload_integracao,\n  conteudo_xml = EXCLUDED.conteudo_xml,\n  data_integracao_xml = EXCLUDED.data_integracao_xml,\n  observacoes = EXCLUDED.observacoes,\n  alterado_em = EXCLUDED.alterado_em,\n  excluido = FALSE;\n\nUPDATE public.logistica_solicitacoes_mdfe s\nSET\n  status_transmissao = CASE\n    WHEN UPPER(COALESCE({{ $json.SITUACAO_MDFE ? \"'\" + String($json.SITUACAO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}, '')) IN ('CANCELADO', 'CANCELADA') THEN 'CANCELADO'\n    WHEN UPPER(COALESCE({{ $json.SITUACAO_MDFE ? \"'\" + String($json.SITUACAO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}, '')) IN ('ENCERRADO', 'ENCERRADA') THEN 'ENCERRADO'\n    WHEN UPPER(COALESCE({{ $json.SITUACAO_MDFE ? \"'\" + String($json.SITUACAO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}, '')) = 'AUTORIZADO' THEN 'AUTORIZADO'\n    ELSE s.status_transmissao\n  END,\n  situacao = CASE\n    WHEN UPPER(COALESCE({{ $json.SITUACAO_MDFE ? \"'\" + String($json.SITUACAO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}, '')) IN ('CANCELADO', 'CANCELADA') THEN 'CANCELADO'\n    WHEN UPPER(COALESCE({{ $json.SITUACAO_MDFE ? \"'\" + String($json.SITUACAO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}, '')) IN ('ENCERRADO', 'ENCERRADA') THEN 'ENCERRADO'\n    WHEN UPPER(COALESCE({{ $json.SITUACAO_MDFE ? \"'\" + String($json.SITUACAO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}, '')) = 'AUTORIZADO' THEN 'AUTORIZADO'\n    ELSE s.situacao\n  END,\n  protocolo_autorizacao = COALESCE({{ $json.PROTOCOLO_AUTORIZACAO ? \"'\" + String($json.PROTOCOLO_AUTORIZACAO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}, s.protocolo_autorizacao),\n  data_hora_autorizacao = COALESCE({{ $json.DATA_HORA_AUTORIZACAO_MDFE ? \"'\" + new Date($json.DATA_HORA_AUTORIZACAO_MDFE).toISOString() + \"'::TIMESTAMPTZ\" : \"NULL\" }}, s.data_hora_autorizacao),\n  protocolo_cancelamento = COALESCE({{ $json.PROTOCOLO_CANCELAMENTO ? \"'\" + String($json.PROTOCOLO_CANCELAMENTO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}, s.protocolo_cancelamento),\n  data_hora_cancelamento = COALESCE({{ $json.DATA_HORA_CANCELAMENTO ? \"'\" + new Date($json.DATA_HORA_CANCELAMENTO).toISOString() + \"'::TIMESTAMPTZ\" : \"NULL\" }}, s.data_hora_cancelamento),\n  mensagem_transmissao = COALESCE({{ $json.OBSERVACOES ? \"'\" + String($json.OBSERVACOES).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}, s.mensagem_transmissao),\n  retorno_integracao = COALESCE(s.retorno_integracao, '{}'::JSONB) || jsonb_build_object(\n    'decis', {{ \"'\" + JSON.stringify($json).replaceAll(\"'\", \"''\") + \"'::JSONB\" }},\n    'sincronizadoEm', NOW()\n  ),\n  alterado_em = NOW()\nWHERE s.empresa_id = {{ $json.EMPRESA_ID }}\n  AND s.excluido = FALSE\n  AND (\n    s.chave_acesso = {{ $json.CHAVE_ACESSO_MDFE ? \"'\" + String($json.CHAVE_ACESSO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}\n    OR (\n      s.carga_id = {{ Number($json.IDCARGAINT ?? 0) }}\n      AND TRIM(COALESCE(s.serie_mdfe, '')) = TRIM({{ $json.SERIE_MDFE ? \"'\" + String($json.SERIE_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }})\n      AND TRIM(COALESCE(s.numero_mdfe, '')) = TRIM({{ $json.NUMERO_MDFE ? \"'\" + String($json.NUMERO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }})\n    )\n  );\n\n-- ============================================================",
+        "options": {}
+      },
+      "id": "888a662f-203b-48ae-851b-20f75dca26d3",
+      "name": "Control S Hub - Upsert logistica_mdfes",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        -200,
+        160
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Da8O7pSkgsWNeykd",
+          "name": "Control S Hub"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  CAST(MDF.EMPRESA AS BIGINT) AS EMPRESA_ID,\n  CAST(MDF.FILIAL AS VARCHAR(60)) AS LOJA_EMITENTE_MDFE,\n  MDF.SERIE AS SERIE_MDFE,\n  MDF.NOTA_FISCAL AS NUMERO_MDFE,\n  '58' AS MODELO_MDFE,\n  CAST(DOC.FILIAL AS VARCHAR(60)) AS LOJA_EMITENTE_NOTA,\n  DOC.SERIEDOCUMENTO AS SERIE_NOTA,\n  DOC.NOTAFISCALDOCUMENTO AS NUMERO_NOTA,\n  CAST(1 AS BIT) AS ATIVO_OPERACIONAL,\n  GETDATE() AS ALTERADO_EM\n\nFROM VDNOTAMDFE MDF WITH (NOLOCK)\n\nINNER JOIN VDNOTAMDFEDOCUMENTO DOC WITH (NOLOCK)\n  ON MDF.EMPRESA = DOC.EMPRESA\n AND MDF.FILIAL = DOC.FILIAL\n AND MDF.ENTRADA_SAIDA = DOC.ENTRADA_SAIDA\n AND MDF.PESSOA = DOC.PESSOA\n AND MDF.NOTA_FISCAL = DOC.NOTA_FISCAL\n AND MDF.SERIE = DOC.SERIE\n AND MDF.SEQUENCIA = DOC.SEQUENCIA\n\nWHERE COALESCE(MDF.DATAHORAALTERACAO, MDF.DATAHORAINCLUSAO)\n      BETWEEN '{{ $(\"Configura os Parametros\").item.json.dataInicialSql }}'\n          AND '{{ $(\"Configura os Parametros\").item.json.dataFinalSql }}';\n",
+        "options": {}
+      },
+      "id": "6bb65c32-eb7c-43a7-a3c9-86bc18a7cdf3",
+      "name": "DECIS - Buscar MDF-e x NF-e",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1,
+      "position": [
+        -920,
+        400
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "1QFOYPjgbCONKzC7",
+          "name": "Conexão Decis"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "jsCode": "function limparValor(valor) {\n  if (valor === null || valor === undefined) return valor;\n\n  if (typeof valor === 'string') {\n    return valor\n      .replace(/\\u0000/g, '')\n      .replace(/[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g, '')\n      .trim();\n  }\n\n  return valor;\n}\n\nfunction limparProfundo(valor) {\n  if (Array.isArray(valor)) {\n    return valor.map(limparProfundo);\n  }\n\n  if (valor && typeof valor === 'object') {\n    return Object.fromEntries(\n      Object.entries(valor).map(([chave, item]) => [chave, limparProfundo(item)])\n    );\n  }\n\n  return limparValor(valor);\n}\n\nreturn items.map((item) => ({\n  json: limparProfundo(item.json),\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -560,
+        400
+      ],
+      "id": "cf3c59e2-81bb-4c64-9f3a-8d7574fd949a",
+      "name": "Limpar MDF-e x NF-e antes de gravar"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- INSERT 4 - VINCULO MDF-E X NOTA FISCAL NO CONTROL S HUB\n-- ============================================================\n\nWITH entrada AS (\n  SELECT\n    {{ $json.EMPRESA_ID }}::BIGINT AS empresa_id,\n    {{ $json.LOJA_EMITENTE_MDFE ? \"'\" + String($json.LOJA_EMITENTE_MDFE).trim().replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }}::VARCHAR AS loja_emitente_mdfe,\n    {{ $json.SERIE_MDFE ? \"'\" + String($json.SERIE_MDFE).trim().replaceAll(\"'\", \"''\") + \"'\" : \"'1'\" }}::VARCHAR AS serie_mdfe,\n    {{ $json.NUMERO_MDFE ? \"'\" + String($json.NUMERO_MDFE).trim().replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }}::VARCHAR AS numero_mdfe,\n    {{ $json.MODELO_MDFE ? \"'\" + String($json.MODELO_MDFE).trim().replaceAll(\"'\", \"''\") + \"'\" : \"'58'\" }}::VARCHAR AS modelo_mdfe,\n    {{ $json.LOJA_EMITENTE_NOTA ? \"'\" + String($json.LOJA_EMITENTE_NOTA).trim().replaceAll(\"'\", \"''\") + \"'\" : ($json.LOJA_EMITENTE ? \"'\" + String($json.LOJA_EMITENTE).trim().replaceAll(\"'\", \"''\") + \"'\" : \"'1'\") }}::VARCHAR AS loja_emitente_nota,\n    {{ $json.SERIE_NOTA ? \"'\" + String($json.SERIE_NOTA).trim().replaceAll(\"'\", \"''\") + \"'\" : ($json.SERIE ? \"'\" + String($json.SERIE).trim().replaceAll(\"'\", \"''\") + \"'\" : \"'1'\") }}::VARCHAR AS serie_nota,\n    {{ $json.NUMERO_NOTA ? \"'\" + String($json.NUMERO_NOTA).trim().replaceAll(\"'\", \"''\") + \"'\" : ($json.NUMERO ? \"'\" + String($json.NUMERO).trim().replaceAll(\"'\", \"''\") + \"'\" : \"NULL\") }}::VARCHAR AS numero_nota\n),\nmdfe AS (\n  SELECT id\n  FROM public.logistica_mdfes\n  CROSS JOIN entrada e\n  WHERE logistica_mdfes.empresa_id = e.empresa_id\n    AND TRIM(logistica_mdfes.loja_emitente) = e.loja_emitente_mdfe\n    AND TRIM(logistica_mdfes.serie) = e.serie_mdfe\n    AND TRIM(logistica_mdfes.numero) = e.numero_mdfe\n    AND TRIM(logistica_mdfes.modelo) = e.modelo_mdfe\n    AND logistica_mdfes.excluido = FALSE\n  LIMIT 1\n),\nnota AS (\n  SELECT id\n  FROM (\n    SELECT nf.id,\n      CASE WHEN TRIM(nf.serie) = e.serie_nota THEN 0 ELSE 1 END AS prioridade\n    FROM public.logistica_notas_fiscais nf\n    CROSS JOIN entrada e\n    WHERE nf.empresa_id = e.empresa_id\n      AND TRIM(nf.loja_emitente) = e.loja_emitente_nota\n      AND TRIM(nf.numero) = e.numero_nota\n      AND nf.excluido = FALSE\n    ORDER BY prioridade, nf.data_emissao DESC NULLS LAST, nf.id DESC\n  ) localizadas\n  LIMIT 1\n)\nINSERT INTO public.logistica_mdfe_notas (\n  mdfe_id, nota_id, loja_emitente_mdfe, serie_mdfe, numero_mdfe,\n  loja_emitente_nota, serie_nota, numero_nota, ativo_operacional, alterado_em\n)\nSELECT\n  mdfe.id,\n  nota.id,\n  entrada.loja_emitente_mdfe,\n  entrada.serie_mdfe,\n  entrada.numero_mdfe,\n  entrada.loja_emitente_nota,\n  entrada.serie_nota,\n  entrada.numero_nota,\n  {{ $json.ATIVO_OPERACIONAL === false ? \"FALSE\" : \"TRUE\" }},\n  {{ $json.ALTERADO_EM ? \"'\" + new Date($json.ALTERADO_EM).toISOString() + \"'::TIMESTAMPTZ\" : \"NOW()\" }}\nFROM mdfe\nCROSS JOIN nota\nCROSS JOIN entrada\nON CONFLICT (mdfe_id, nota_id)\nDO UPDATE SET\n  ativo_operacional = EXCLUDED.ativo_operacional,\n  alterado_em = EXCLUDED.alterado_em,\n  excluido = FALSE;\n\n-- ============================================================",
+        "options": {}
+      },
+      "id": "c497a318-0d75-447a-bb80-81e1f675eafc",
+      "name": "Control S Hub - Upsert logistica_mdfe_notas",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        -200,
+        400
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Da8O7pSkgsWNeykd",
+          "name": "Control S Hub"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- CONSULTA 5 - ERP BUSCAR MDF-E GERADO/AUTORIZADO NO HUB\n-- Origem: Control S Hub\n-- Use quando a transmissao for feita pelo Control S Hub.\n-- O ERP deve importar somente registros liberado_erp = TRUE e enviado_erp = FALSE.\n-- Depois de importar com sucesso, marcar enviado_erp = TRUE no HUB.\n-- ============================================================\n\nWITH configuracao AS (\n  SELECT empresa_id, valor\n  FROM public.logistica_configuracoes\n  WHERE chave = 'LOGISTICA_GERAL'\n),\nnotas_manifesto AS (\n  SELECT\n    s.id AS solicitacao_id,\n    JSONB_AGG(\n      JSONB_BUILD_OBJECT(\n        'nota_id', nf.id,\n        'empresa_documento', COALESCE(NULLIF(nf.payload_integracao->>'EMPRESA_ID', '')::BIGINT, nf.empresa_id),\n        'filial_documento', COALESCE(NULLIF(nf.payload_integracao->>'FILIAL_DECIS', ''), NULLIF(nf.loja_emitente, ''), '11'),\n        'entrada_saida_documento', COALESCE(NULLIF(nf.payload_integracao->>'ENTRADA_SAIDA_DECIS', ''), 'S'),\n        'pessoa_documento', NULLIF(nf.payload_integracao->>'PESSOA_DECIS', '')::BIGINT,\n        'nota_fiscal_documento', COALESCE(NULLIF(nf.payload_integracao->>'NOTA_FISCAL_DECIS', '')::BIGINT, NULLIF(REGEXP_REPLACE(COALESCE(nf.numero, ''), '\\D', '', 'g'), '')::BIGINT),\n        'serie_documento', COALESCE(NULLIF(nf.payload_integracao->>'SERIE_DECIS', ''), NULLIF(nf.serie, ''), '1'),\n        'chave_acesso', nf.chave_acesso,\n        'peso_carga', COALESCE(nf.peso_total, 0),\n        'valor_total', COALESCE(nf.valor_total, 0),\n        'volumes', COALESCE(nf.quantidade_volumes, 0),\n        'municipio_descarregamento', NULLIF(COALESCE(nf.codigo_municipio_local_entrega, nf.codigo_municipio_cliente, ''), '')::BIGINT,\n        'numero', nf.numero,\n        'cliente', nf.nome_cliente,\n        'cidade_destino', COALESCE(NULLIF(nf.cidade_local_entrega, ''), nf.municipio_cliente),\n        'uf_destino', COALESCE(NULLIF(nf.uf_local_entrega, ''), nf.uf_cliente)\n      )\n      ORDER BY NULLIF(REGEXP_REPLACE(COALESCE(nf.numero, ''), '\\D', '', 'g'), '')::BIGINT NULLS LAST, nf.numero\n    ) FILTER (WHERE nf.id IS NOT NULL) AS notas,\n    COUNT(nf.id) FILTER (WHERE nf.id IS NOT NULL) AS quantidade_notas,\n    SUM(COALESCE(nf.valor_total, 0)) FILTER (WHERE nf.id IS NOT NULL) AS valor_total,\n    SUM(COALESCE(nf.peso_total, 0)) FILTER (WHERE nf.id IS NOT NULL) AS peso_total,\n    SUM(COALESCE(nf.cubagem_total, 0)) FILTER (WHERE nf.id IS NOT NULL) AS cubagem_total,\n    SUM(COALESCE(nf.quantidade_volumes, 0)) FILTER (WHERE nf.id IS NOT NULL) AS quantidade_volumes,\n    MIN(NULLIF(nf.loja_emitente, '')) FILTER (WHERE nf.id IS NOT NULL) AS filial_decis\n  FROM public.logistica_solicitacoes_mdfe s\n  LEFT JOIN LATERAL JSONB_ARRAY_ELEMENTS(COALESCE(s.notas_selecionadas, '[]'::JSONB)) item ON TRUE\n  LEFT JOIN public.logistica_notas_fiscais nf\n    ON nf.id = NULLIF(COALESCE(item->>'id', item->>'nota_id'), '')::BIGINT\n   AND nf.excluido = FALSE\n  GROUP BY s.id\n),\ndescarregamentos AS (\n  SELECT\n    solicitacao_id,\n    JSONB_AGG(DISTINCT JSONB_BUILD_OBJECT('municipio', nota->>'municipio_descarregamento')) FILTER (\n      WHERE NULLIF(nota->>'municipio_descarregamento', '') IS NOT NULL\n    ) AS municipios\n  FROM notas_manifesto nm\n  CROSS JOIN LATERAL JSONB_ARRAY_ELEMENTS(COALESCE(nm.notas, '[]'::JSONB)) nota\n  GROUP BY solicitacao_id\n)\nSELECT\n  s.id AS SOLICITACAO_ID,\n  s.empresa_id AS EMPRESA_ID,\n  COALESCE(NULLIF(nm.filial_decis, '')::INT, 11) AS FILIAL_DECIS,\n  99450 AS PESSOA_DECIS,\n  s.carga_id AS IDCARGAINT,\n  s.carga_id AS CARGA_ID,\n  c.numero_carga AS NUMERO_CARGA,\n  s.uf_destino AS UF_DESTINO,\n  s.ambiente_transmissao AS AMBIENTE_TRANSMISSAO,\n  COALESCE(NULLIF(s.serie_mdfe, ''), '1') AS SERIE_MDFE_PORTAL,\n  CASE WHEN COALESCE(NULLIF(s.serie_mdfe, ''), '1') = '1' THEN 'Y' ELSE COALESCE(NULLIF(s.serie_mdfe, ''), 'Y') END AS SERIE_MDFE_DECIS,\n  NULLIF(REGEXP_REPLACE(COALESCE(s.numero_mdfe, ''), '\\D', '', 'g'), '')::BIGINT AS NUMERO_MDFE,\n  s.chave_acesso AS CHAVE_ACESSO_MDFE,\n  s.protocolo_autorizacao AS PROTOCOLO_AUTORIZACAO,\n  s.data_hora_autorizacao AS DATA_HORA_AUTORIZACAO_MDFE,\n  COALESCE(s.xml_assinado, s.xml_mdfe) AS XML_AUTORIZADO_MDFE,\n  s.retorno_sefaz AS XML_RETORNO_SEFAZ,\n  COALESCE(s.retorno_sefaz->>'cStat', s.retorno_sefaz->'retorno'->>'cStat', '100') AS CSTAT_SEFAZ,\n  COALESCE(s.retorno_sefaz->>'xMotivo', s.retorno_sefaz->'retorno'->>'xMotivo', s.mensagem_transmissao, 'Autorizado o uso do MDF-e') AS MOTIVO_SEFAZ,\n  c.data_carga AS DATA_CARGA,\n  c.previsao_saida AS PREVISAO_SAIDA,\n  COALESCE(cfg.valor->>'MDFE_TIPO_EMITENTE', '2') AS TIPO_EMITENTE,\n  COALESCE(cfg.valor->>'MDFE_MODAL', '1') AS MODALIDADE_TRANSPORTE,\n  COALESCE(cfg.valor->>'MDFE_TIPO_CARGA', '4') AS TIPO_CARGA,\n  COALESCE(cfg.valor->>'MDFE_UF_CARREGAMENTO', cfg.valor->>'MDFE_EMITENTE_UF') AS UF_CARREGAMENTO,\n  NULLIF(REGEXP_REPLACE(COALESCE(cfg.valor->>'MDFE_CODIGO_MUNICIPIO_CARREGAMENTO', ''), '\\D', '', 'g'), '')::BIGINT AS CODIGO_MUNICIPIO_CARREGAMENTO,\n  NULLIF(REGEXP_REPLACE(COALESCE(cfg.valor->>'MDFE_CEP_ORIGEM', ''), '\\D', '', 'g'), '') AS CEP_ORIGEM,\n  NULLIF(REGEXP_REPLACE(COALESCE(cfg.valor->>'MDFE_CEP_DESTINO', ''), '\\D', '', 'g'), '') AS CEP_DESTINO,\n  NULLIF(cfg.valor->>'MDFE_RNTRC', '') AS RNTRC,\n  NULLIF(cfg.valor->>'MDFE_APOLICE_SEGURO', '') AS APOLICE_SEGURO,\n  NULLIF(cfg.valor->>'MDFE_CIOT', '') AS CIOT,\n  NULLIF(v.codigo_decis, '') AS VEICULO_DECIS,\n  v.placa AS PLACA_VEICULO,\n  COALESCE(NULLIF(v.uf_licenciamento_mdfe, ''), cfg.valor->>'MDFE_UF_LICENCIAMENTO', cfg.valor->>'MDFE_EMITENTE_UF') AS UF_VEICULO,\n  NULLIF(m.codigo_decis, '') AS CONDUTOR_DECIS,\n  m.nome AS NOME_CONDUTOR,\n  m.cpf AS CPF_CONDUTOR,\n  COALESCE(nm.quantidade_notas, 0) AS QUANTIDADE_NOTAS,\n  COALESCE(nm.valor_total, 0) AS VALOR_TOTAL,\n  COALESCE(nm.peso_total, 0) AS PESO_TOTAL,\n  COALESCE(nm.cubagem_total, 0) AS CUBAGEM_TOTAL,\n  COALESCE(nm.quantidade_volumes, 0) AS QUANTIDADE_VOLUMES,\n  COALESCE(nm.notas, '[]'::JSONB) AS NOTAS_DECIS,\n  COALESCE(d.municipios, '[]'::JSONB) AS DESCARREGAMENTOS_DECIS,\n  COALESCE(s.percurso_ufs, '[]'::JSONB) AS PERCURSO_UFS,\n  s.notas_selecionadas AS NOTAS_SELECIONADAS,\n  s.payload_integracao AS PAYLOAD_INTEGRACAO\nFROM public.logistica_solicitacoes_mdfe s\nINNER JOIN public.logistica_cargas c ON c.id = s.carga_id\nLEFT JOIN public.frota_veiculos v ON v.id = c.veiculo_id\nLEFT JOIN public.frota_motoristas m ON m.id = c.motorista_id\nLEFT JOIN configuracao cfg ON cfg.empresa_id = s.empresa_id\nLEFT JOIN notas_manifesto nm ON nm.solicitacao_id = s.id\nLEFT JOIN descarregamentos d ON d.solicitacao_id = s.id\nWHERE s.liberado_erp = TRUE\n  AND s.enviado_erp = FALSE\n  AND s.status_transmissao = 'AUTORIZADO'\n  AND s.protocolo_autorizacao IS NOT NULL\n  AND s.excluido = FALSE\nORDER BY s.data_hora_autorizacao NULLS LAST, s.id;\n\n-- ============================================================",
+        "options": {}
+      },
+      "id": "1a03667e-9d29-4f1c-8d69-3a737b9c5fd4",
+      "name": "Control S Hub - Buscar MDF-e autorizado para ERP",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        -920,
+        700
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Da8O7pSkgsWNeykd",
+          "name": "Control S Hub"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- INSERT 5 - MDF-E DO HUB NO DECIS\n-- Roda no banco SQL Server do Decis. O usuario fixo da integracao e 9980.\n-- Requer o campo dbo.VDNotaMDFe.IDCARGAINT criado pelo comando enviado abaixo.\n-- Mapeado conforme exemplo completo enviado em 15/09/2026.\n-- ============================================================\n\nSET XACT_ABORT ON;\nBEGIN TRAN;\n\nDECLARE @Empresa INT = {{ Number($json.EMPRESA_ID ?? 1) }};\nDECLARE @Filial INT = {{ Number($json.FILIAL_DECIS ?? 11) }};\nDECLARE @EntradaSaida CHAR(1) = 'S';\nDECLARE @Pessoa INT = {{ Number($json.PESSOA_DECIS ?? 99450) }};\nDECLARE @NotaFiscal BIGINT = {{ Number($json.NUMERO_MDFE ?? 0) }};\nDECLARE @Serie VARCHAR(5) = {{ \"'\" + String($json.SERIE_MDFE_DECIS ?? ($json.SERIE_MDFE_PORTAL === '1' ? 'Y' : ($json.SERIE_MDFE_PORTAL ?? 'Y'))).replaceAll(\"'\", \"''\").padEnd(5, ' ').slice(0, 5) + \"'\" }};\nDECLARE @Sequencia INT = 1;\nDECLARE @Usuario INT = 9980;\nDECLARE @Agora DATETIME = GETDATE();\nDECLARE @IdCargaInt BIGINT = {{ Number($json.IDCARGAINT ?? $json.CARGA_ID ?? 0) }};\nDECLARE @MovimentacaoFiscal INT = 5102;\nDECLARE @ValorTotal NUMERIC(15,4) = {{ Number($json.VALOR_TOTAL ?? 0) }};\nDECLARE @PesoTotal NUMERIC(15,4) = {{ Number($json.PESO_TOTAL ?? 0) }};\nDECLARE @QtdVolumes NUMERIC(15,4) = {{ Number($json.QUANTIDADE_VOLUMES ?? 0) }};\nDECLARE @ChaveAcesso VARCHAR(80) = {{ $json.CHAVE_ACESSO_MDFE ? \"'\" + String($json.CHAVE_ACESSO_MDFE).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }};\nDECLARE @Protocolo VARCHAR(80) = {{ $json.PROTOCOLO_AUTORIZACAO ? \"'\" + String($json.PROTOCOLO_AUTORIZACAO).replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }};\nDECLARE @XmlAutorizado VARCHAR(MAX) = {{ $json.XML_AUTORIZADO_MDFE ? \"'\" + String($json.XML_AUTORIZADO_MDFE).replace(/\\u0000/g, \"\").replace(/[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g, \"\").trim().replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }};\nDECLARE @XmlRetorno VARCHAR(MAX) = {{ $json.XML_RETORNO_SEFAZ ? \"'\" + String(typeof $json.XML_RETORNO_SEFAZ === 'string' ? $json.XML_RETORNO_SEFAZ : JSON.stringify($json.XML_RETORNO_SEFAZ)).replace(/\\u0000/g, \"\").replace(/[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g, \"\").trim().replaceAll(\"'\", \"''\") + \"'\" : \"NULL\" }};\nDECLARE @RespostaReceita VARCHAR(MAX) = {{ $json.MOTIVO_SEFAZ ? \"'\" + String($json.MOTIVO_SEFAZ).replace(/\\u0000/g, \"\").replace(/[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g, \"\").replaceAll(\"'\", \"''\") + \"'\" : \"'Autorizado o uso do MDF-e'\" }};\nDECLARE @CodigoRetorno INT = {{ Number($json.CSTAT_SEFAZ ?? 100) }};\nDECLARE @DataEmissao DATETIME = {{ $json.DATA_HORA_AUTORIZACAO_MDFE ? \"'\" + new Date($json.DATA_HORA_AUTORIZACAO_MDFE).toISOString().slice(0, 19).replace(\"T\", \" \") + \"'\" : \"GETDATE()\" }};\nDECLARE @TipoEmitente INT = {{ Number($json.TIPO_EMITENTE ?? 2) }};\nDECLARE @ModalidadeTransporte INT = {{ Number($json.MODALIDADE_TRANSPORTE ?? 1) }};\nDECLARE @TipoCarga INT = {{ Number($json.TIPO_CARGA ?? 4) }};\nDECLARE @UFCarregamento VARCHAR(2) = {{ $json.UF_CARREGAMENTO ? \"'\" + String($json.UF_CARREGAMENTO).replaceAll(\"'\", \"''\").toUpperCase().slice(0, 2) + \"'\" : \"NULL\" }};\nDECLARE @CodigoMunicipioCarregamento INT = {{ Number($json.CODIGO_MUNICIPIO_CARREGAMENTO ?? 0) }};\nDECLARE @Veiculo INT = {{ Number($json.VEICULO_DECIS ?? 0) }};\nDECLARE @Condutor INT = {{ Number($json.CONDUTOR_DECIS ?? 0) }};\nDECLARE @NomeCondutor VARCHAR(180) = {{ $json.NOME_CONDUTOR ? \"'\" + String($json.NOME_CONDUTOR).replaceAll(\"'\", \"''\").slice(0, 180) + \"'\" : \"NULL\" }};\nDECLARE @CpfCondutor VARCHAR(20) = {{ $json.CPF_CONDUTOR ? \"'\" + String($json.CPF_CONDUTOR).replace(/\\D/g, '').slice(0, 20) + \"'\" : \"NULL\" }};\nDECLARE @CEPOrigem VARCHAR(8) = {{ $json.CEP_ORIGEM ? \"'\" + String($json.CEP_ORIGEM).replace(/\\D/g, '').slice(0, 8) + \"'\" : \"NULL\" }};\nDECLARE @CEPDestino VARCHAR(8) = {{ $json.CEP_DESTINO ? \"'\" + String($json.CEP_DESTINO).replace(/\\D/g, '').slice(0, 8) + \"'\" : \"NULL\" }};\nDECLARE @RNTRC VARCHAR(40) = {{ $json.RNTRC ? \"'\" + String($json.RNTRC).replaceAll(\"'\", \"''\").slice(0, 40) + \"'\" : \"NULL\" }};\nDECLARE @ApoliceSeguro VARCHAR(80) = {{ $json.APOLICE_SEGURO ? \"'\" + String($json.APOLICE_SEGURO).replaceAll(\"'\", \"''\").slice(0, 80) + \"'\" : \"NULL\" }};\nDECLARE @CIOT VARCHAR(80) = {{ $json.CIOT ? \"'\" + String($json.CIOT).replaceAll(\"'\", \"''\").slice(0, 80) + \"'\" : \"NULL\" }};\n\nIF @NotaFiscal IS NULL OR @NotaFiscal = 0 THROW 51001, 'MDF-e autorizado no Hub sem numero fiscal para gravar no Decis.', 1;\nIF @ChaveAcesso IS NULL OR LTRIM(RTRIM(@ChaveAcesso)) = '' THROW 51002, 'MDF-e autorizado no Hub sem chave de acesso para gravar no Decis.', 1;\nIF @Protocolo IS NULL OR LTRIM(RTRIM(@Protocolo)) = '' THROW 51003, 'MDF-e autorizado no Hub sem protocolo de autorizacao para gravar no Decis.', 1;\nIF @XmlAutorizado IS NULL OR LTRIM(RTRIM(@XmlAutorizado)) = '' THROW 51004, 'MDF-e autorizado no Hub sem XML autorizado para gravar no Decis.', 1;\nIF @Veiculo IS NULL OR @Veiculo = 0 THROW 51006, 'Veiculo da carga sem codigo Decis para gravar o MDF-e.', 1;\nIF @Condutor IS NULL OR @Condutor = 0 THROW 51007, 'Motorista da carga sem codigo Decis para gravar o MDF-e.', 1;\n\nDECLARE @PessoaNome VARCHAR(180) = NULL;\nDECLARE @PessoaDoc VARCHAR(30) = NULL;\nDECLARE @PessoaCep INT = NULL;\nDECLARE @PessoaMunicipio VARCHAR(120) = NULL;\nDECLARE @PessoaBairro VARCHAR(120) = NULL;\nDECLARE @PessoaUf VARCHAR(2) = NULL;\nDECLARE @PessoaCodigoMunicipio INT = NULL;\n\nSELECT TOP 1\n  @PessoaNome = NULLIF(RTRIM(ISNULL(P.NOME, '')), ''),\n  @PessoaDoc = NULLIF(RTRIM(ISNULL(COALESCE(PF.CPF, PJ.CNPJ), '')), ''),\n  @PessoaCep = E.CEP,\n  @PessoaMunicipio = NULLIF(RTRIM(ISNULL(E.CIDADE, '')), ''),\n  @PessoaBairro = NULLIF(RTRIM(ISNULL(E.BAIRRO, '')), ''),\n  @PessoaUf = NULLIF(RTRIM(ISNULL(E.UF, '')), ''),\n  @PessoaCodigoMunicipio = E.CODIGOMUNICIPIO\nFROM CGPESSOA P WITH (NOLOCK)\nLEFT JOIN CGFISICA PF WITH (NOLOCK) ON PF.PESSOA = P.PESSOA\nLEFT JOIN CGJURIDICA PJ WITH (NOLOCK) ON PJ.PESSOA = P.PESSOA\nOUTER APPLY (\n  SELECT TOP 1 E1.CEP, E1.CIDADE, E1.BAIRRO, E1.UF, E1.CODIGOMUNICIPIO\n  FROM CGENDERECO E1 WITH (NOLOCK)\n  WHERE E1.PESSOA = P.PESSOA\n  ORDER BY E1.TIPO_ENDERECO\n) E\nWHERE P.PESSOA = @Pessoa;\n\nIF @PessoaNome IS NULL THROW 51008, 'Pessoa do MDF-e nao localizada no Decis.', 1;\n\nIF OBJECT_ID('tempdb..#DocsMdfe') IS NOT NULL DROP TABLE #DocsMdfe;\nCREATE TABLE #DocsMdfe (\n  SequenciaDocumento INT NOT NULL,\n  chaveAcesso VARCHAR(80) NULL,\n  ValorCarga NUMERIC(15,4) NULL,\n  PesoCarga NUMERIC(15,4) NULL,\n  TipoDocumento INT NULL,\n  MunicipioDescarregamento INT NULL\n);\n\n{{ (() => {\n  const sql = (valor) => valor === null || valor === undefined || valor === '' ? 'NULL' : \"'\" + String(valor).replace(/\\u0000/g, '').replace(/[\\u0001-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g, '').replace(/'/g, \"''\") + \"'\";\n  const num = (valor, padrao = 0) => {\n    const n = Number(valor);\n    return Number.isFinite(n) ? String(n) : String(padrao);\n  };\n  const notas = Array.isArray($json.NOTAS_DECIS) ? $json.NOTAS_DECIS : [];\n  if (!notas.length) return \"THROW 51009, 'MDF-e sem notas para gravar no Decis.', 1;\";\n  return `INSERT INTO #DocsMdfe (SequenciaDocumento, chaveAcesso, ValorCarga, PesoCarga, TipoDocumento, MunicipioDescarregamento) VALUES\\n${notas.map((nota, indice) => `(${indice + 1}, ${sql(nota.chave_acesso)}, ${num(nota.valor_total)}, ${num(nota.peso_carga)}, NULL, ${num(nota.municipio_descarregamento)})`).join(\",\\n\")};`;\n})() }}\n\nIF EXISTS (\n  SELECT 1\n  FROM #DocsMdfe D\n  OUTER APPLY (\n    SELECT TOP 1 NE.EMPRESA, NE.FILIAL, NE.ENTRADA_SAIDA, NE.PESSOA, NE.NOTA_FISCAL, NE.SERIE, NE.CHAVEACESSO\n    FROM VDNOTAELETRONICA NE WITH (NOLOCK)\n    WHERE NE.CHAVEACESSO = D.chaveAcesso\n    ORDER BY NE.DATAHORAALTERACAO DESC\n  ) NE\n  WHERE NE.CHAVEACESSO IS NULL OR NE.NOTA_FISCAL IS NULL OR NE.PESSOA IS NULL\n)\n  THROW 51005, 'Nao foi possivel localizar no Decis uma ou mais NF-e do MDF-e pela chave de acesso.', 1;\n\nUPDATE VDNOTAC\n   SET MOVIMENTACAO_FISCAL = @MovimentacaoFiscal,\n       DATA_EMISSAO = @DataEmissao,\n       DATA_MOVIMENTACAO = @DataEmissao,\n       VALOR_SERVICO = 0,\n       VALOR_PRODUTO = 0,\n       VALOR_DESCONTO = NULL,\n       VALOR_DESCONTO_ITEM = NULL,\n       VALOR_OUTRAS_DESPESAS = 0,\n       PERC_DESCONTO = NULL,\n       VALOR_SEGURO = 0,\n       QUANTIDADE_PECAS = NULL,\n       VALOR_TOTAL = @ValorTotal,\n       VALOR_BASE_ICMS = 0,\n       VALOR_ISENTO_ICMS = NULL,\n       VALOR_OUTROS_ICMS = NULL,\n       ALIQUOTA_ICMS = NULL,\n       VALOR_ICMS = 0,\n       VALOR_BASE_SUBS_TRIB = 0,\n       VALOR_SUBS_TRIB = 0,\n       VALOR_BASE_IPI = NULL,\n       VALOR_ISENTO_IPI = NULL,\n       VALOR_OUTROS_IPI = NULL,\n       VALOR_IPI = 0,\n       VALOR_BASE_ISS = NULL,\n       VALOR_ISS = 0,\n       ALIQUOTA_ISS = NULL,\n       TIPO_FRETE = 1,\n       VALOR_FRETE = 0,\n       TRANSPORTADORA = NULL,\n       REDESPACHO = NULL,\n       FORMA_PGTO = NULL,\n       PESO_BRUTO = @PesoTotal,\n       PESO_LIQUIDO = @PesoTotal,\n       MOEDA = NULL,\n       DATA_ALTERACAO = @Agora,\n       USUARIO_ALTERACAO = @Usuario,\n       VALOR_DESCONTO_SERVICO = NULL,\n       QTDE_VOLUMES = @QtdVolumes,\n       ESPECIE = NULL,\n       MARCA = NULL,\n       NUMERO = NULL,\n       BAIRRO = @PessoaBairro,\n       CEP = @PessoaCep,\n       MUNICIPIO = @PessoaMunicipio,\n       FONE = NULL,\n       UF = @PessoaUf,\n       CNPJ = @PessoaDoc,\n       NATUREZA = 'MANIFESTO ELETRONICO DE DOCUMENTOS FISCAIS',\n       INSCR_ESTADUAL = NULL,\n       INSCR_SUBST_TRIB = NULL,\n       NOME_TRANSP = NULL,\n       ENDERECO_TRANSP = NULL,\n       PLACA_TRANSP = NULL,\n       UF_VEICULO_TRANSP = NULL,\n       CNPF_TRANSP = NULL,\n       MUNICIPIO_TRANSP = NULL,\n       UF_TRANSP = NULL,\n       INSCR_ESTADUAL_TRANSP = NULL,\n       FLAG_FINANCEIRO = 'R',\n       FLAG_CANCELADO = 'N',\n       ENDERECO = NULL,\n       PEDIDO = NULL,\n       ROMANEIO = NULL,\n       VENDEDOR = NULL,\n       FLAG_ESTOQUE = 'N',\n       NOMEPESSOA = @PessoaNome,\n       INSTRUCAO_PROCESSADA = NULL,\n       OBSERVACAO = NULL,\n       DADOS_ADICIONAIS = NULL,\n       USUARIOIMPRESSAO = NULL,\n       CODIGOMUNICIPIO = @PessoaCodigoMunicipio,\n       CODIGOACESSO = @ChaveAcesso,\n       FLAGFRETEINCLUIVALORTOTAL = 1,\n       NUMEROENDERECO = NULL,\n       FLAGGERADOFINANCEIRO = NULL,\n       Exportado = NULL,\n       ModeloDocumento = 58,\n       CalculoAutomatico = NULL,\n       FlagEmissaoPropria = NULL,\n       NumeroDocumentoImportacao = NULL,\n       DataRegisto = NULL,\n       CodigoExportador = NULL,\n       UFDesembaracoAduaneiro = NULL,\n       LocalDesembaracoAduaneiro = NULL,\n       DataDesembaracoRegisto = NULL,\n       ComentarioInterno = NULL,\n       Pais = NULL,\n       ValorTotalTributacao = NULL,\n       unidade = NULL,\n       FlagPerfilPessoa = NULL,\n       FlagIndicadorPresenca = NULL,\n       FlagInclusao = NULL,\n       TipoInscricaoEstadual = NULL,\n       TipoContabilizacao = NULL,\n       Complemento = NULL,\n       MunicipioOrigem = NULL,\n       MunicipioDestino = NULL,\n       FilialEstoque = NULL,\n       OBSERVACAOAUX = NULL,\n       DADOS_ADICIONAISAUX = NULL,\n       nomepessoaX = NULL,\n       DataHoraConferencia = NULL,\n       UsuarioConferencia = NULL,\n       FlagFinalidade = NULL,\n       CNPJIntermediarioFinanceiro = NULL,\n       IdentificadorIntermediario = NULL,\n       IdentificadorPresenca = NULL,\n       FlagIntermediador = NULL,\n       CodigoObra = NULL,\n       ART = NULL,\n       ValorFinanceiroContabil = NULL\n WHERE EMPRESA = @Empresa AND FILIAL = @Filial AND ENTRADA_SAIDA = @EntradaSaida\n   AND PESSOA = @Pessoa AND NOTA_FISCAL = @NotaFiscal AND SERIE = @Serie;\n\nIF @@ROWCOUNT = 0\nBEGIN\n  INSERT INTO VDNOTAC (\n    EMPRESA, FILIAL, ENTRADA_SAIDA, PESSOA, NOTA_FISCAL, SERIE, MOVIMENTACAO_FISCAL,\n    DATA_EMISSAO, DATA_MOVIMENTACAO, VALOR_SERVICO, VALOR_PRODUTO, VALOR_DESCONTO,\n    VALOR_DESCONTO_ITEM, VALOR_OUTRAS_DESPESAS, PERC_DESCONTO, VALOR_SEGURO,\n    QUANTIDADE_PECAS, VALOR_TOTAL, VALOR_BASE_ICMS, VALOR_ISENTO_ICMS, VALOR_OUTROS_ICMS,\n    ALIQUOTA_ICMS, VALOR_ICMS, VALOR_BASE_SUBS_TRIB, VALOR_SUBS_TRIB, VALOR_BASE_IPI,\n    VALOR_ISENTO_IPI, VALOR_OUTROS_IPI, VALOR_IPI, VALOR_BASE_ISS, VALOR_ISS,\n    ALIQUOTA_ISS, TIPO_FRETE, VALOR_FRETE, TRANSPORTADORA, REDESPACHO, FORMA_PGTO,\n    PESO_BRUTO, PESO_LIQUIDO, MOEDA, DATA_INCLUSAO, USUARIO_INCLUSAO, DATA_ALTERACAO,\n    USUARIO_ALTERACAO, VALOR_DESCONTO_SERVICO, QTDE_VOLUMES, ESPECIE, MARCA, NUMERO,\n    BAIRRO, CEP, MUNICIPIO, FONE, UF, CNPJ, NATUREZA, INSCR_ESTADUAL, INSCR_SUBST_TRIB,\n    NOME_TRANSP, ENDERECO_TRANSP, PLACA_TRANSP, UF_VEICULO_TRANSP, CNPF_TRANSP,\n    MUNICIPIO_TRANSP, UF_TRANSP, INSCR_ESTADUAL_TRANSP, FLAG_FINANCEIRO, FLAG_CANCELADO,\n    ENDERECO, PEDIDO, ROMANEIO, VENDEDOR, FLAG_ESTOQUE, NOMEPESSOA, INSTRUCAO_PROCESSADA,\n    OBSERVACAO, DADOS_ADICIONAIS, USUARIOIMPRESSAO, CODIGOMUNICIPIO, CODIGOACESSO,\n    FLAGFRETEINCLUIVALORTOTAL, NUMEROENDERECO, FLAGGERADOFINANCEIRO, Exportado,\n    ModeloDocumento, CalculoAutomatico, FlagEmissaoPropria, NumeroDocumentoImportacao,\n    DataRegisto, CodigoExportador, UFDesembaracoAduaneiro, LocalDesembaracoAduaneiro,\n    DataDesembaracoRegisto, ComentarioInterno, Pais, ValorTotalTributacao, unidade,\n    FlagPerfilPessoa, FlagIndicadorPresenca, FlagInclusao, TipoInscricaoEstadual,\n    TipoContabilizacao, Complemento, MunicipioOrigem, MunicipioDestino, FilialEstoque,\n    OBSERVACAOAUX, DADOS_ADICIONAISAUX, nomepessoaX, DataHoraConferencia, UsuarioConferencia,\n    FlagFinalidade, CNPJIntermediarioFinanceiro, IdentificadorIntermediario,\n    IdentificadorPresenca, FlagIntermediador, CodigoObra, ART, ValorFinanceiroContabil\n  ) VALUES (\n    @Empresa, @Filial, @EntradaSaida, @Pessoa, @NotaFiscal, @Serie, @MovimentacaoFiscal,\n    @DataEmissao, @DataEmissao, 0, 0, NULL,\n    NULL, 0, NULL, 0,\n    NULL, @ValorTotal, 0, NULL, NULL,\n    NULL, 0, 0, 0, NULL,\n    NULL, NULL, 0, NULL, 0,\n    NULL, 1, 0, NULL, NULL, NULL,\n    @PesoTotal, @PesoTotal, NULL, @Agora, @Usuario, @Agora,\n    @Usuario, NULL, @QtdVolumes, NULL, NULL, NULL,\n    @PessoaBairro, @PessoaCep, @PessoaMunicipio, NULL, @PessoaUf, @PessoaDoc,\n    'MANIFESTO ELETRONICO DE DOCUMENTOS FISCAIS', NULL, NULL,\n    NULL, NULL, NULL, NULL, NULL,\n    NULL, NULL, NULL, 'R', 'N',\n    NULL, NULL, NULL, NULL, 'N', @PessoaNome, NULL,\n    NULL, NULL, NULL, @PessoaCodigoMunicipio, @ChaveAcesso,\n    1, NULL, NULL, NULL,\n    58, NULL, NULL, NULL,\n    NULL, NULL, NULL, NULL,\n    NULL, NULL, NULL, NULL, NULL,\n    NULL, NULL, NULL, NULL,\n    NULL, NULL, NULL, NULL, NULL,\n    NULL, NULL, NULL, NULL, NULL,\n    NULL, NULL, NULL,\n    NULL, NULL, NULL, NULL, NULL\n  );\nEND;\n\nUPDATE VDNOTAELETRONICA\n   SET XMLAUTORIZADO = @XmlAutorizado,\n       LOTE = NULL,\n       CHAVEACESSO = @ChaveAcesso,\n       XMLRETORNO = @XmlRetorno,\n       PROTOCOLOENVIO = @Protocolo,\n       NOMECERTIFICADO = NULL,\n       RESPOSTARECEITA = @RespostaReceita,\n       SERVIDORWEBSERVICE = NULL,\n       SERVIDORENTREGA = NULL,\n       USUARIOALTERACAO = @Usuario,\n       DATAHORAALTERACAO = @Agora,\n       PROTOCOLORETORNO = @Protocolo,\n       codigobarras = @ChaveAcesso,\n       ALTERACAO = NULL,\n       VERSAOMODULO = NULL,\n       DATAHORAENVIO = @DataEmissao,\n       CodigoRetorno = @CodigoRetorno,\n       TipoEmissao = 1,\n       NumeroRPS = NULL,\n       CodigoAutomatico = NULL\n WHERE EMPRESA = @Empresa AND FILIAL = @Filial AND ENTRADA_SAIDA = @EntradaSaida\n   AND PESSOA = @Pessoa AND NOTA_FISCAL = @NotaFiscal AND SERIE = @Serie AND SEQUENCIA = @Sequencia;\n\nIF @@ROWCOUNT = 0\nBEGIN\n  INSERT INTO VDNOTAELETRONICA (\n    EMPRESA, FILIAL, ENTRADA_SAIDA, PESSOA, NOTA_FISCAL, SERIE, SEQUENCIA,\n    XMLAUTORIZADO, LOTE, CHAVEACESSO, XMLRETORNO, PROTOCOLOENVIO, NOMECERTIFICADO,\n    RESPOSTARECEITA, SERVIDORWEBSERVICE, SERVIDORENTREGA, USUARIOINCLUSAO,\n    DATAHORAINCLUSAO, USUARIOALTERACAO, DATAHORAALTERACAO, PROTOCOLORETORNO,\n    codigobarras, ALTERACAO, VERSAOMODULO, DATAHORAENVIO, CodigoRetorno,\n    TipoEmissao, NumeroRPS, CodigoAutomatico\n  ) VALUES (\n    @Empresa, @Filial, @EntradaSaida, @Pessoa, @NotaFiscal, @Serie, @Sequencia,\n    @XmlAutorizado, NULL, @ChaveAcesso, @XmlRetorno, @Protocolo, NULL,\n    @RespostaReceita, NULL, NULL, @Usuario,\n    @Agora, @Usuario, @Agora, @Protocolo,\n    @ChaveAcesso, NULL, NULL, @DataEmissao, @CodigoRetorno,\n    1, NULL, NULL\n  );\nEND;\n\nUPDATE VDNotaMDFe\n   SET TipoEmitente = @TipoEmitente,\n       ModalidadeTransporte = @ModalidadeTransporte,\n       UFCarregamento = @UFCarregamento,\n       CodigoMunicipioCarregamento = @CodigoMunicipioCarregamento,\n       Veiculo = @Veiculo,\n       VeiculoReboque = NULL,\n       TipoUnidadeTransporte = 1,\n       PessoaValePedagio = NULL,\n       UsuarioAlteracao = @Usuario,\n       DataHoraAlteracao = @Agora,\n       TipoCarga = @TipoCarga,\n       CEPOrigem = @CEPOrigem,\n       CEPDestino = @CEPDestino,\n       PessoaResponsavelPagamento = NULL,\n       RNTRC = @RNTRC,\n       PessoaSeguradora = NULL,\n       PessoaResponsavelSeguro = NULL,\n       ApoliceSeguro = @ApoliceSeguro,\n       CIOT = @CIOT,\n       PessoaResponsavelCIOT = NULL,\n       IDCARGAINT = @IdCargaInt\n WHERE Empresa = @Empresa AND Filial = @Filial AND Entrada_Saida = @EntradaSaida\n   AND Pessoa = @Pessoa AND Nota_Fiscal = @NotaFiscal AND Serie = @Serie AND Sequencia = @Sequencia;\n\nIF @@ROWCOUNT = 0\nBEGIN\n  INSERT INTO VDNotaMDFe (\n    Empresa, Filial, Entrada_Saida, Pessoa, Nota_Fiscal, Serie, Sequencia,\n    TipoEmitente, ModalidadeTransporte, UFCarregamento, CodigoMunicipioCarregamento,\n    Veiculo, VeiculoReboque, TipoUnidadeTransporte, PessoaValePedagio,\n    UsuarioInclusao, DataHoraInclusao, UsuarioAlteracao, DataHoraAlteracao,\n    TipoCarga, CEPOrigem, CEPDestino, PessoaResponsavelPagamento, RNTRC,\n    PessoaSeguradora, PessoaResponsavelSeguro, ApoliceSeguro, CIOT,\n    PessoaResponsavelCIOT, IDCARGAINT\n  ) VALUES (\n    @Empresa, @Filial, @EntradaSaida, @Pessoa, @NotaFiscal, @Serie, @Sequencia,\n    @TipoEmitente, @ModalidadeTransporte, @UFCarregamento, @CodigoMunicipioCarregamento,\n    @Veiculo, NULL, 1, NULL,\n    @Usuario, @Agora, @Usuario, @Agora,\n    @TipoCarga, @CEPOrigem, @CEPDestino, NULL, @RNTRC,\n    NULL, NULL, @ApoliceSeguro, @CIOT,\n    NULL, @IdCargaInt\n  );\nEND;\n\nDELETE FROM VDNotaMDFeCarregamento WHERE Empresa = @Empresa AND Filial = @Filial AND Entrada_Saida = @EntradaSaida AND Pessoa = @Pessoa AND Nota_Fiscal = @NotaFiscal AND Serie = @Serie AND Sequencia = @Sequencia;\nDELETE FROM VDNotaMDFeDescarregamento WHERE Empresa = @Empresa AND Filial = @Filial AND Entrada_Saida = @EntradaSaida AND Pessoa = @Pessoa AND Nota_Fiscal = @NotaFiscal AND Serie = @Serie AND Sequencia = @Sequencia;\nDELETE FROM VDNotaMDFePercurso WHERE Empresa = @Empresa AND Filial = @Filial AND Entrada_Saida = @EntradaSaida AND Pessoa = @Pessoa AND Nota_Fiscal = @NotaFiscal AND Serie = @Serie AND Sequencia = @Sequencia;\nDELETE FROM VDNotaMDFeDocumento WHERE Empresa = @Empresa AND Filial = @Filial AND Entrada_Saida = @EntradaSaida AND Pessoa = @Pessoa AND Nota_Fiscal = @NotaFiscal AND Serie = @Serie AND Sequencia = @Sequencia;\nDELETE FROM VDNotaMDFeCondutor WHERE Empresa = @Empresa AND Filial = @Filial AND Entrada_Saida = @EntradaSaida AND Pessoa = @Pessoa AND Nota_Fiscal = @NotaFiscal AND Serie = @Serie AND Sequencia = @Sequencia;\nDELETE FROM VDNotaMDFeAverbacaoSeguro WHERE Empresa = @Empresa AND Filial = @Filial AND Entrada_Saida = @EntradaSaida AND Pessoa = @Pessoa AND Nota_Fiscal = @NotaFiscal AND Serie = @Serie AND Sequencia = @Sequencia;\n\nINSERT INTO VDNotaMDFeCarregamento (\n  Empresa, Filial, Entrada_Saida, Pessoa, Nota_Fiscal, Serie, Sequencia,\n  SequenciaCarregamento, Municipio, UsuarioInclusao, DataHoraInclusao,\n  UsuarioAlteracao, DataHoraAlteracao\n) VALUES (\n  @Empresa, @Filial, @EntradaSaida, @Pessoa, @NotaFiscal, @Serie, @Sequencia,\n  1, @CodigoMunicipioCarregamento, @Usuario, @Agora,\n  NULL, NULL\n);\n\n{{ (() => {\n  const numeros = [];\n  const vistos = new Set();\n  for (const item of Array.isArray($json.DESCARREGAMENTOS_DECIS) ? $json.DESCARREGAMENTOS_DECIS : []) {\n    const municipio = Number(item?.municipio ?? 0);\n    if (municipio && !vistos.has(municipio)) {\n      vistos.add(municipio);\n      numeros.push(municipio);\n    }\n  }\n  if (!numeros.length) return \"-- Sem municipios de descarregamento para inserir.\";\n  return `INSERT INTO VDNotaMDFeDescarregamento (\n  Empresa, Filial, Entrada_Saida, Pessoa, Nota_Fiscal, Serie, Sequencia,\n  SequenciaDescarregamento, Municipio, UsuarioInclusao, DataHoraInclusao,\n  UsuarioAlteracao, DataHoraAlteracao\n) VALUES\\n${numeros.map((municipio, indice) => `(@Empresa, @Filial, @EntradaSaida, @Pessoa, @NotaFiscal, @Serie, @Sequencia, ${indice + 1}, ${municipio}, @Usuario, @Agora, NULL, NULL)`).join(\",\\n\")};`;\n})() }}\n\n{{ (() => {\n  const percurso = Array.isArray($json.PERCURSO_UFS) ? $json.PERCURSO_UFS : [];\n  const ufs = [];\n  const vistos = new Set();\n  for (const item of percurso) {\n    const uf = String(typeof item === 'string' ? item : item?.uf ?? item?.uf_percurso ?? '').replace(/'/g, \"''\").trim().toUpperCase().slice(0, 2);\n    if (uf && !vistos.has(uf)) {\n      vistos.add(uf);\n      ufs.push(uf);\n    }\n  }\n  if (!ufs.length) return \"-- Sem UFs de percurso para inserir.\";\n  return `INSERT INTO VDNotaMDFePercurso (\n  Empresa, Filial, Entrada_Saida, Pessoa, Nota_Fiscal, Serie, Sequencia,\n  SequenciaPercurso, UF, UsuarioInclusao, DataHoraInclusao,\n  UsuarioAlteracao, DataHoraAlteracao\n) VALUES\\n${ufs.map((uf, indice) => `(@Empresa, @Filial, @EntradaSaida, @Pessoa, @NotaFiscal, @Serie, @Sequencia, ${indice + 1}, '${uf}', @Usuario, @Agora, @Usuario, @Agora)`).join(\",\\n\")};`;\n})() }}\n\nINSERT INTO VDNotaMDFeDocumento (\n  Empresa, Filial, Entrada_Saida, Pessoa, Nota_Fiscal, Serie, Sequencia,\n  SequenciaDocumento, chaveAcesso, ValorCarga, PesoCarga, TipoDocumento,\n  UsuarioInclusao, DataHoraInclusao, UsuarioAlteracao, DataHoraAlteracao,\n  EmpresaDocumento, FilialDocumento, EntradaSaidaDocumento, PessoaDocumento,\n  NotaFiscalDocumento, SerieDocumento, MunicipioDescarregamento\n)\nSELECT\n  @Empresa, @Filial, @EntradaSaida, @Pessoa, @NotaFiscal, @Serie, @Sequencia,\n  D.SequenciaDocumento, D.chaveAcesso, D.ValorCarga, D.PesoCarga, D.TipoDocumento,\n  @Usuario, @Agora, NULL, NULL,\n  NE.EMPRESA, NE.FILIAL, NE.ENTRADA_SAIDA, NE.PESSOA,\n  NE.NOTA_FISCAL, NE.SERIE, D.MunicipioDescarregamento\nFROM #DocsMdfe D\nCROSS APPLY (\n  SELECT TOP 1 NE.EMPRESA, NE.FILIAL, NE.ENTRADA_SAIDA, NE.PESSOA, NE.NOTA_FISCAL, NE.SERIE\n  FROM VDNOTAELETRONICA NE WITH (NOLOCK)\n  WHERE NE.CHAVEACESSO = D.chaveAcesso\n  ORDER BY NE.DATAHORAALTERACAO DESC\n) NE;\n\nINSERT INTO VDNotaMDFeCondutor (\n  Empresa, Filial, Entrada_Saida, Pessoa, Nota_Fiscal, Serie, Sequencia,\n  SequenciaCondutor, Condutor, NomeCondutor, TipoCondutor, CPF,\n  UsuarioInclusao, DataHoraInclusao, UsuarioAlteracao, DataHoraAlteracao\n) VALUES (\n  @Empresa, @Filial, @EntradaSaida, @Pessoa, @NotaFiscal, @Serie, @Sequencia,\n  1, @Condutor, @NomeCondutor, NULL, @CpfCondutor,\n  @Usuario, @Agora, NULL, NULL\n);\n\nINSERT INTO VDNotaMDFeAverbacaoSeguro (\n  Empresa, Filial, Entrada_Saida, Pessoa, Nota_Fiscal, Serie, Sequencia,\n  SequenciaAverbacao, Averbacao, UsuarioInclusao, DataHoraInclusao,\n  UsuarioAlteracao, DataHoraAlteracao\n) VALUES (\n  @Empresa, @Filial, @EntradaSaida, @Pessoa, @NotaFiscal, @Serie, @Sequencia,\n  1, NULL, @Usuario, @Agora,\n  NULL, NULL\n);\n\nCOMMIT TRAN;\n\nSELECT\n  {{ Number($json.SOLICITACAO_ID ?? 0) }} AS SOLICITACAO_ID,\n  @Empresa AS EMPRESA,\n  @Filial AS FILIAL,\n  @Pessoa AS PESSOA,\n  @NotaFiscal AS NOTA_FISCAL,\n  @Serie AS SERIE,\n  @Sequencia AS SEQUENCIA,\n  @IdCargaInt AS IDCARGAINT;\n\n-- ============================================================",
+        "options": {}
+      },
+      "id": "c717ffb8-895e-411e-9a6a-14024fefcf15",
+      "name": "DECIS - Gravar MDF-e gerado pelo HUB",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        700
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "1QFOYPjgbCONKzC7",
+          "name": "Conexão Decis"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- UPDATE 5 - ERP CONFIRMAR QUE IMPORTOU O MDF-E DO HUB\n-- Rodar no Control S Hub depois que o ERP gravar o MDF-e com sucesso.\n-- ============================================================\n\nUPDATE public.logistica_solicitacoes_mdfe\nSET enviado_erp = TRUE,\n    enviado_erp_em = NOW(),\n    payload_integracao = COALESCE(payload_integracao, '{}'::JSONB) || jsonb_build_object(\n      'retornoErp', {{ \"'\" + JSON.stringify($json).replaceAll(\"'\", \"''\") + \"'::JSONB\" }},\n      'confirmadoEm', NOW()\n    )\nWHERE id = {{ $json.SOLICITACAO_ID }}\n  AND liberado_erp = TRUE\n  AND enviado_erp = FALSE\n  AND excluido = FALSE;",
+        "options": {}
+      },
+      "id": "fbc8f0fe-dfae-4229-9113-f43cd7c5afdf",
+      "name": "Control S Hub - Confirmar MDF-e importado pelo ERP",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        -200,
+        700
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "Da8O7pSkgsWNeykd",
+          "name": "Control S Hub"
+        }
+      },
+      "disabled": false
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Agendado para executar a cada 30 Minutos": {
+      "main": [
+        [
+          {
+            "node": "Configura os Parametros",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configura os Parametros": {
+      "main": [
+        [
+          {
+            "node": "DECIS - Buscar NF-e Logistica",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "DECIS - Buscar Produtos das NF-e",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "DECIS - Buscar MDF-e Logistica",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "DECIS - Buscar MDF-e x NF-e",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Control S Hub - Buscar MDF-e autorizado para ERP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DECIS - Buscar NF-e Logistica": {
+      "main": [
+        [
+          {
+            "node": "Limpar NF-e antes de gravar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limpar NF-e antes de gravar": {
+      "main": [
+        [
+          {
+            "node": "Control S Hub - Upsert logistica_notas_fiscais",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DECIS - Buscar Produtos das NF-e": {
+      "main": [
+        [
+          {
+            "node": "Limpar Produtos antes de gravar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limpar Produtos antes de gravar": {
+      "main": [
+        [
+          {
+            "node": "Control S Hub - Upsert logistica_notas_itens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DECIS - Buscar MDF-e Logistica": {
+      "main": [
+        [
+          {
+            "node": "Limpar MDF-e antes de gravar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limpar MDF-e antes de gravar": {
+      "main": [
+        [
+          {
+            "node": "Control S Hub - Upsert logistica_mdfes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DECIS - Buscar MDF-e x NF-e": {
+      "main": [
+        [
+          {
+            "node": "Limpar MDF-e x NF-e antes de gravar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limpar MDF-e x NF-e antes de gravar": {
+      "main": [
+        [
+          {
+            "node": "Control S Hub - Upsert logistica_mdfe_notas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Control S Hub - Buscar MDF-e autorizado para ERP": {
+      "main": [
+        [
+          {
+            "node": "DECIS - Gravar MDF-e gerado pelo HUB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DECIS - Gravar MDF-e gerado pelo HUB": {
+      "main": [
+        [
+          {
+            "node": "Control S Hub - Confirmar MDF-e importado pelo ERP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "timeSavedMode": "fixed",
+    "timezone": "America/Sao_Paulo",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "7e8db2c3-ef5a-4753-8ae3-ba74ebaf57f2",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0fcc1076d5c99ee510b60c70ff076ec5ad130e62d12439a999c1aea4f83d556e"
+  },
+  "id": "control-s-logistica-decis-hub",
+  "tags": []
+}

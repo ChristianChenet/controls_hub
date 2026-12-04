@@ -67,7 +67,9 @@ CREATE TABLE IF NOT EXISTS frota_departamentos (
 
 ALTER TABLE frota_departamentos
   ADD COLUMN IF NOT EXISTS filial_decis VARCHAR(60),
-  ADD COLUMN IF NOT EXISTS codigo_origem_decis VARCHAR(60);
+  ADD COLUMN IF NOT EXISTS codigo_origem_decis VARCHAR(60),
+  ADD COLUMN IF NOT EXISTS email_gerente TEXT,
+  ADD COLUMN IF NOT EXISTS email_financeiro TEXT;
 
 CREATE TABLE IF NOT EXISTS frota_motoristas (
   id BIGSERIAL PRIMARY KEY,
@@ -79,6 +81,7 @@ CREATE TABLE IF NOT EXISTS frota_motoristas (
   ajudante_padrao VARCHAR(180),
   ajudante_padrao_motorista_id BIGINT REFERENCES frota_motoristas(id),
   coordenador_padrao_motorista_id BIGINT REFERENCES frota_motoristas(id),
+  prioriza_coordenador_padrao BOOLEAN NOT NULL DEFAULT FALSE,
   coordenador BOOLEAN NOT NULL DEFAULT FALSE,
   codigo_coordenador_decis VARCHAR(60),
   ativo BOOLEAN NOT NULL DEFAULT TRUE,
@@ -97,10 +100,14 @@ ALTER TABLE frota_motoristas
   ADD COLUMN IF NOT EXISTS departamento_id BIGINT REFERENCES frota_departamentos(id),
   ADD COLUMN IF NOT EXISTS ajudante BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS ajudante_padrao VARCHAR(180),
+  ADD COLUMN IF NOT EXISTS prioriza_coordenador_padrao BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS ajudante_padrao_motorista_id BIGINT REFERENCES frota_motoristas(id),
   ADD COLUMN IF NOT EXISTS coordenador_padrao_motorista_id BIGINT REFERENCES frota_motoristas(id),
   ADD COLUMN IF NOT EXISTS coordenador BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD COLUMN IF NOT EXISTS codigo_coordenador_decis VARCHAR(60);
+  ADD COLUMN IF NOT EXISTS codigo_coordenador_decis VARCHAR(60),
+  ADD COLUMN IF NOT EXISTS email TEXT,
+  ADD COLUMN IF NOT EXISTS email_notificacao TEXT,
+  ADD COLUMN IF NOT EXISTS vendedor BOOLEAN NOT NULL DEFAULT FALSE;
 
 DROP INDEX IF EXISTS idx_frota_motoristas_usuario_unico;
 DO $$
