@@ -81,3 +81,12 @@ CREATE INDEX IX_EXP_PASSAGENS ON #EXP_PASSAGENS(Lote,etapa);
 
 // O escape faz a busca tratar %, _ e [ como conteúdo digitado, não como curingas SQL.
 export const literalLikeExpedicao=(s:string)=>'%'+s.replace(/\[/g,'[[]').replace(/%/g,'[%]').replace(/_/g,'[_]')+'%';
+
+// Adaptacao apenas de leitura: preserva a versao das consultas e as replicas existentes.
+export function ampliarBuscaPedidoEcommerce(consulta:string){
+ const novo=sqlFiltroPedidoExpedicao.replace("  OR (@pedido_observacao=1",`  OR (@pedido_busca<>'' AND EXISTS(SELECT 1 FROM dbo.VDPVendaCodigoAuxiliar A
+   WHERE A.Empresa=P.EMPRESA AND A.Filial=P.FILIAL AND A.Colecao=P.COLECAO AND A.Pessoa=P.PESSOA AND A.Pedido=P.PEDIDO
+    AND A.FlagPerfilCodigo=901 AND LTRIM(RTRIM(A.CodigoAuxiliar)) COLLATE Latin1_General_CI_AI=@pedido_busca))
+  OR (@pedido_observacao=1`);
+ return consulta.split(sqlFiltroPedidoExpedicao).join(novo);
+}

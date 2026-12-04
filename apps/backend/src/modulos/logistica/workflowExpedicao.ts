@@ -25,7 +25,7 @@ import {gravarReplicaExpedicao,lerReplicaExpedicao,lerPedidosReplicaExpedicao,le
 import {comVagaLeituraExpedicao,comVagaManutencaoExpedicao} from './filaLeiturasExpedicao.js';
 import {documentosPedidoExpedicao} from './documentosPedidoExpedicao.js';
 import {historicoSeparacaoWorkflow} from './historicoSeparacao.js';
-import {literalLikeExpedicao} from './filtrosAdicionaisExpedicao.js';
+import {literalLikeExpedicao,ampliarBuscaPedidoEcommerce} from './filtrosAdicionaisExpedicao.js';
 import {consultaServicosExpedicao,executarServicosExpedicao,detalharServicoExpedicao} from './servicosExpedicao.js';
 import {consultaDocumentosHubExpedicao,xmlDocumentosExpedicao} from './fatosHubExpedicao.js';
 import sql from 'mssql';
@@ -201,10 +201,10 @@ async function executarColuna(empresa:number,d:Filtros,consultas:Consultas,limit
   // O prazo maior nÃ£o se aplica Ã s buscas interativas nem Ã s demais rotinas.
   if(limite>=50000)Object.assign(req,{overrides:{requestTimeout:timeout}});
   // Apenas Carga e Retirada precisam cruzar todas as notas do Hub para descobrir pedidos candidatos.
-  let consulta=saldoPorPosicao(aplicarTipoPedidoExpedicao(sqlComEtiquetas(consultas.decis,d),d.tipo_pedido));
+  let consulta=ampliarBuscaPedidoEcommerce(saldoPorPosicao(aplicarTipoPedidoExpedicao(sqlComEtiquetas(consultas.decis,d),d.tipo_pedido)));
   if(consultas.decis===consultaDecisExpedicao)consulta=corrigirEstagioRemessaVendaFutura(consulta);
   if(consultas.decis===consultaDecisExpedicao){
-   // Um retorno antigo não pode apagar uma nova saída efetivada do mesmo lote.
+   // Um retorno antigo nï¿½o pode apagar uma nova saï¿½da efetivada do mesmo lote.
    consulta=consulta.replace("C.INSTRUCAO=2908 AND C.SITUACAO='E' OPTION(RECOMPILE)","C.INSTRUCAO=2908 AND C.SITUACAO='E' AND C.STATUS_ESTOQUE='E' OPTION(RECOMPILE)");
    consulta=consulta.replace('SELECT D.Lote,D.Sequencia,D.quantidade_devolvida,D.devolvido_em,',`SELECT D.Lote,D.Sequencia,CASE WHEN ISNULL(REOUT.quantidade,0)>=D.quantidade_devolvida THEN 0 ELSE D.quantidade_devolvida-ISNULL(REOUT.quantidade,0) END AS quantidade_devolvida,D.devolvido_em,`);
    consulta=consulta.replace('LEFT JOIN #EXP_SAIDA_DEV S ON S.Lote=D.Lote AND S.Sequencia=D.Sequencia;',`LEFT JOIN #EXP_SAIDA_DEV S ON S.Lote=D.Lote AND S.Sequencia=D.Sequencia
@@ -293,11 +293,12 @@ async function colunaDevolucao(empresa:number,d:Filtros,consultas:Consultas,limi
 }
 
 function normalizarFiltrosExpedicao(query:unknown){
- const d=filtros.parse(query);d.data_inicial=d.data_inicial&&d.data_inicial>='2025-01-01'?d.data_inicial:'2025-01-01';
+ const bruto=z.record(z.unknown()).parse(query),referencia=String(bruto.pedido??'').trim(),valor=/^[0-9]+$/.test(referencia)?Number(referencia):NaN;
+ const d=filtros.parse({...bruto,pedido:Number.isSafeInteger(valor)&&valor>0&&valor<=2147483647?valor:null,pedido_busca:bruto.pedido_busca||referencia});d.data_inicial=d.data_inicial&&d.data_inicial>='2025-01-01'?d.data_inicial:'2025-01-01';
  if(['CTE_EMITIDO','ENTREGUE_RETIRADA','NFSE_EMITIDA','NF_VENDA_FUTURA','DEVOLUCAO'].includes(d.etapa)){
   const hoje=new Date(new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'})+'T00:00:00Z');
   hoje.setUTCDate(hoje.getUTCDate()-29);
-  d.entrada_inicial=d.finalizacao_inicial??(d.pedido||d.conferencia_inicial||d.conferencia_final?'2025-01-01':d.finalizacao_final?null:hoje.toISOString().slice(0,10));
+  d.entrada_inicial=d.finalizacao_inicial??(d.pedido||d.pedido_busca||d.codigo_marketplace||d.conferencia_inicial||d.conferencia_final?'2025-01-01':d.finalizacao_final?null:hoje.toISOString().slice(0,10));
   d.entrada_final=d.finalizacao_final??(d.finalizacao_inicial?null:new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'}));
   d.data_inicial='2025-01-01';
   d.data_final=null;
@@ -326,7 +327,7 @@ export async function consultarColunaExpedicao(empresa:number,query:unknown,opco
  };
  const escopoPadrao=normalizarFiltrosExpedicao({etapa:d.etapa});
  const filtroLocal={conferencia_inicial:d.conferencia_inicial,conferencia_final:d.conferencia_final,limite_expedicao_inicial:d.limite_expedicao_inicial,limite_expedicao_final:d.limite_expedicao_final,divergencias_estoque:d.divergencias_estoque,nao_etapas:d.nao_etapas,cliente_busca:d.cliente_busca,vendedor_busca:d.vendedor_busca,codigo_marketplace:d.codigo_marketplace,
-  pedido_busca:d.pedido_observacao==='1'?d.pedido_busca:'',pedido:d.pedido,lote:d.lote,departamento:d.departamento,filial:d.filial,
+  pedido_busca:d.pedido_busca,pedido:d.pedido,lote:d.lote,departamento:d.departamento,filial:d.filial,
   departamentos:d.departamentos,filiais:d.filiais,transportadoras:d.transportadoras,
   intelipost_etiquetas:d.intelipost_etiquetas,anymarket_etiquetas:d.anymarket_etiquetas,valor_minimo:d.valor_minimo,valor_maximo:d.valor_maximo,etiquetas_card:d.etiquetas_card==='[]'?null:d.etiquetas_card,etiquetas:d.etiquetas,tipo_pedido:d.tipo_pedido==='AMBOS'?null:d.tipo_pedido};
  const datasAlteradas=d.data_inicial!==escopoPadrao.data_inicial||d.data_final!==escopoPadrao.data_final||
@@ -673,12 +674,12 @@ export async function salvarConfiguracaoExpedicao(empresa:number,usuario:number,
 }
 
 export async function localizarPedidoExpedicao(empresa:number,query:unknown){
- const d=z.object({pedido:z.coerce.number().int().positive().max(2147483647)}).parse(query),a=await abrirDecisIdentificacao(empresa);
- try{return (await Object.assign(a.pool.request(),{overrides:{requestTimeout:10000}}).input('empresa',sql.Int,a.empresa).input('pedido',sql.Int,d.pedido).query(`SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;SET LOCK_TIMEOUT 1000;SET DEADLOCK_PRIORITY LOW;
+ const d=z.object({pedido:z.union([z.string(),z.number()]).transform(String).pipe(z.string().trim().min(1).max(120))}).parse(query),numero=/^[0-9]+$/.test(d.pedido)&&Number(d.pedido)>0&&Number(d.pedido)<=2147483647?Number(d.pedido):null,a=await abrirDecisIdentificacao(empresa);
+ try{return (await Object.assign(a.pool.request(),{overrides:{requestTimeout:10000}}).input('empresa',sql.Int,a.empresa).input('pedido',sql.Int,numero).input('referencia',sql.NVarChar(120),d.pedido).query(`SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;SET LOCK_TIMEOUT 1000;SET DEADLOCK_PRIORITY LOW;
  SELECT P.PEDIDO AS pedido,P.PEDIDOSEQUENCIAL AS pedido_sequencial,P.FILIAL AS filial,RTRIM(C.NOME) AS cliente,RTRIM(V.NOME) AS vendedor,L.lote
  FROM dbo.VDPVENDAC P JOIN dbo.CGPESSOA C ON C.PESSOA=P.PESSOA LEFT JOIN dbo.CGPESSOA V ON V.PESSOA=P.VENDEDOR
  OUTER APPLY(SELECT MIN(A.Lote) AS lote FROM dbo.VDPVendaLoteItem A WHERE A.PedidoSequencial=P.PEDIDOSEQUENCIAL AND A.Lote>0) L
- WHERE P.EMPRESA=@empresa AND P.PEDIDO=@pedido AND P.DATA_EMISSAO>=CONVERT(DATE,'20250101',112) ORDER BY P.PEDIDOSEQUENCIAL;`)).recordset.map(r=>({...r,id:'CONSULTA:'+r.pedido_sequencial,consulta_pedido:'1'}));}finally{await a.pool.close();}
+ WHERE P.EMPRESA=@empresa AND (P.PEDIDO=@pedido OR EXISTS(SELECT 1 FROM dbo.VDPVendaCodigoAuxiliar A WHERE A.Empresa=P.EMPRESA AND A.Filial=P.FILIAL AND A.Colecao=P.COLECAO AND A.Pessoa=P.PESSOA AND A.Pedido=P.PEDIDO AND A.FlagPerfilCodigo=901 AND LTRIM(RTRIM(A.CodigoAuxiliar)) COLLATE Latin1_General_CI_AI=@referencia)) AND P.DATA_EMISSAO>=CONVERT(DATE,'20250101',112) ORDER BY P.PEDIDOSEQUENCIAL OPTION(RECOMPILE,MAXDOP 1);`)).recordset.map(r=>({...r,id:'CONSULTA:'+r.pedido_sequencial,consulta_pedido:'1'}));}finally{await a.pool.close();}
 }
 
 async function lerFonteColunaExpedicao(empresa:number,d:Filtros,consultas:Consultas,limite?:number):Promise<Coluna>{
@@ -739,32 +740,21 @@ async function carregarFonteReplica(empresa:number,d:Filtros,consultas:Consultas
 
 const reconciliacoesPedido=new Map<string,{ate:number;promessa:Promise<unknown>}>();
 export async function etapasPedidoReplicaExpedicao(empresa:number,query:unknown,reconciliar=true):Promise<{etapas:string[]}>{
- const {pedido}=z.object({pedido:z.coerce.number().int().positive().max(2147483647)}).parse(query);
+ const {pedido}=z.object({pedido:z.union([z.string(),z.number()]).transform(String).pipe(z.string().trim().min(1).max(120))}).parse(query);
+ const numero=/^[0-9]+$/.test(pedido)&&Number(pedido)>0&&Number(pedido)<=2147483647?Number(pedido):null;
  const {rows}=await banco.query(`WITH alvo AS MATERIALIZED (
-  SELECT pedido_sequencial,dados FROM logistica_expedicao_pedidos_busca WHERE empresa_id=$1
-   AND ((dados->>'pedido')::bigint=$2 OR dados->'pedidos_origem' @> jsonb_build_array($2::bigint))
- ) SELECT DISTINCT C.etapa FROM logistica_expedicao_cards C WHERE C.empresa_id=$1
-  AND (C.pedido=$2 OR EXISTS(SELECT 1 FROM alvo A WHERE A.pedido_sequencial=(C.dados->>'pedido_sequencial')::bigint))
+ SELECT pedido_sequencial,dados FROM logistica_expedicao_pedidos_busca B WHERE empresa_id=$1
+ AND ((dados->>'pedido')::bigint=$3 OR dados->'pedidos_origem' @> jsonb_build_array($3::bigint)
+ OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(COALESCE(B.dados->'codigos_marketplace','[]'::jsonb)) M(codigo) WHERE lower(trim(M.codigo))=lower($2))))
+ SELECT DISTINCT C.etapa FROM logistica_expedicao_cards C WHERE C.empresa_id=$1 AND (C.pedido=$3 OR EXISTS(SELECT 1 FROM alvo A WHERE A.pedido_sequencial=(C.dados->>'pedido_sequencial')::bigint))
  UNION SELECT CASE WHEN dados->>'troca_retorno_confirmado'='true' THEN 'DEVOLUCAO' ELSE 'AGUARDANDO_RETORNO' END FROM alvo WHERE dados->>'pedido_troca'='true'
  UNION SELECT 'DEVOLUCAO' FROM alvo WHERE dados->>'status_pedido' LIKE 'C%'
- UNION SELECT 'PENDENCIAS_ESTOQUE' FROM logistica_expedicao_divergencias_estoque A WHERE A.empresa_id=$1 AND A.ativa AND (A.pedido=$2 OR EXISTS(SELECT 1 FROM alvo B WHERE B.pedido_sequencial=A.pedido_sequencial))`,[empresa,pedido]);
- if(!rows.length&&reconciliar){
-  const chave=empresa+':'+pedido,agora=Date.now();let trabalho=reconciliacoesPedido.get(chave);
-  if(!trabalho||trabalho.ate<agora){
-   const promessa=(async()=>{const a=await abrirDecisIdentificacao(empresa);let alvo:any;try{
-    const r=await limitarRequestDecis(a.pool.request(),8000).input('empresa',sql.Int,a.empresa).input('pedido',sql.Int,pedido).query(`SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;SET LOCK_TIMEOUT 1000;
-     SELECT P.PEDIDOSEQUENCIAL,L.lote FROM dbo.VDPVENDAC P OUTER APPLY(SELECT TOP(1) LI.Lote lote FROM dbo.VDPVendaLoteItem LI JOIN dbo.VDPVENDALOTE L ON L.Lote=LI.Lote AND L.Situacao=1 WHERE LI.PedidoSequencial=P.PEDIDOSEQUENCIAL AND LI.Quantidade>0 ORDER BY L.DataHoraInclusao DESC,LI.Lote DESC) L WHERE P.EMPRESA=@empresa AND P.PEDIDO=@pedido AND P.DATA_EMISSAO>='20250101'`);alvo=r.recordset[0];
-   }finally{await a.pool.close();}
-   if(alvo)await atualizarDetalheExpedicao(empresa,{pedido_sequencial:Number(alvo.PEDIDOSEQUENCIAL),lote:alvo.lote??null});})();
-   trabalho={ate:agora+30000,promessa};reconciliacoesPedido.set(chave,trabalho);
-   if(reconciliacoesPedido.size>200)for(const[k,v]of reconciliacoesPedido)if(v.ate<agora)reconciliacoesPedido.delete(k);
-  }
-  await trabalho.promessa;
-  return etapasPedidoReplicaExpedicao(empresa,query,false);
+ UNION SELECT 'PENDENCIAS_ESTOQUE' FROM logistica_expedicao_divergencias_estoque A WHERE A.empresa_id=$1 AND A.ativa AND (A.pedido=$3 OR EXISTS(SELECT 1 FROM alvo B WHERE B.pedido_sequencial=A.pedido_sequencial))`,[empresa,pedido,numero]);
+ if(!rows.length&&reconciliar){const chave=empresa+':'+pedido.toUpperCase(),agora=Date.now();let trabalho=reconciliacoesPedido.get(chave);
+  if(!trabalho||trabalho.ate<agora){const promessa=(async()=>{for(const alvo of (await localizarPedidoExpedicao(empresa,{pedido})).slice(0,10))await atualizarDetalheExpedicao(empresa,{pedido_sequencial:Number(alvo.pedido_sequencial),lote:alvo.lote??null});})();trabalho={ate:agora+30000,promessa};reconciliacoesPedido.set(chave,trabalho);if(reconciliacoesPedido.size>200)for(const[k,v]of reconciliacoesPedido)if(v.ate<agora)reconciliacoesPedido.delete(k);}
+  await trabalho.promessa;return etapasPedidoReplicaExpedicao(empresa,query,false);
  }
- const etapas=[...new Set(rows.map(r=>String(r.etapa)).filter(e=>etapasExpedicao.some(v=>v.codigo===e&&v.integrada)))];
- if(etapas.length&&!etapas.includes('PENDENCIAS_ESTOQUE'))etapas.push('PENDENCIAS_ESTOQUE');
- return {etapas};
+ const etapas=[...new Set(rows.map(r=>String(r.etapa)).filter(e=>etapasExpedicao.some(v=>v.codigo===e&&v.integrada)))];if(etapas.length&&!etapas.includes('PENDENCIAS_ESTOQUE'))etapas.push('PENDENCIAS_ESTOQUE');return{etapas};
 }
 
 const atualizacoesSeparacao=new Map<string,Promise<unknown>>();

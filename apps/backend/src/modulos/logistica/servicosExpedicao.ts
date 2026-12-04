@@ -1,3 +1,4 @@
+import {ampliarBuscaPedidoEcommerce} from './filtrosAdicionaisExpedicao.js';
 import {sqlVinculosMateriaisServico,comporNotasMateriaisServico} from './materiaisServicoExpedicao.js';
 import {filtrarFretePendenteSql} from './fretePendenteExpedicao.js';
 import {aplicarTipoPedidoExpedicao} from './tipoPedidoExpedicao.js';
@@ -103,6 +104,7 @@ function consultaServicoDetalhada(consulta:string){
 }
 
 export async function executarServicosExpedicao(empresa:number,d:Record<string,any>,consulta:string,pedidoSequencial:number|null=null,limite=20){
+ consulta=ampliarBuscaPedidoEcommerce(consulta);
  if(d.lote&&!pedidoSequencial)return {etapa:d.etapa,linhas:[],total:0,valor:0,quantidade:0,cubagem:0,itens_sem_cubagem:0,consulta_ms:0,atualizado_em:new Date().toISOString()};
  consulta=consultaServicoDetalhada(consulta);
  const inicio=Date.now(),a=await abrirDecisIdentificacao(empresa);

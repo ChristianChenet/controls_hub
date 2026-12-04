@@ -1,3 +1,4 @@
+import {ampliarBuscaPedidoEcommerce} from './filtrosAdicionaisExpedicao.js';
 import {visibilidadeSeparacaoWorkflow} from './visibilidadeSeparacaoWorkflow.js';
 import {filtrosDaAbaSeparacao} from './escopoFiltrosSeparacao.js';
 import {limitarRequestDecis} from './limiteConsultaDecis.js';
@@ -294,7 +295,7 @@ export async function colunaSeparacaoWorkflow(empresa:number,d:Record<string,any
  OUTER APPLY(SELECT CASE WHEN E.AlturaEmbalado>0 AND E.LarguraEmbalado>0 AND E.ProfundidadeEmbalado>0 THEN CAST(E.AlturaEmbalado AS FLOAT)*E.LarguraEmbalado*E.ProfundidadeEmbalado/1000000000.0 END AS cubagem) D
  WHERE A.PedidoSequencial=#SEP_CARDS.pedido_sequencial AND A.Lote=#SEP_CARDS.lote AND P.FILIAL=#SEP_CARDS.filial AND A.quantidade>0 FOR JSON PATH) AS analise_itens,
  CONVERT(VARCHAR(23),entrou_em,126)`):separacaoWorkflowSql;
-  const r=await req.query('SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;SET LOCK_TIMEOUT 1500;SET DEADLOCK_PRIORITY LOW;'+filtrarFretePendenteSql(aplicarTipoPedidoExpedicao(sqlAnalise,d.tipo_pedido),d.vinculosFrete,'#SEP_CARDS'));
+  const r=await req.query('SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;SET LOCK_TIMEOUT 1500;SET DEADLOCK_PRIORITY LOW;'+filtrarFretePendenteSql(aplicarTipoPedidoExpedicao(ampliarBuscaPedidoEcommerce(sqlAnalise),d.tipo_pedido),d.vinculosFrete,'#SEP_CARDS'));
 
   const total=(r.recordsets as sql.IRecordSet<any>[])[1]?.[0]??{};
   return {etapa:d.etapa,linhas:r.recordset.map(x=>({...x,id:[a.empresa,x.filial,x.pedido_sequencial,x.lote,d.etapa].join(':'),etapa:d.etapa,entrou_em:x.entrada_local,tem_servico:Number(x.total_servicos)>0,obra_encerrada:false,etiquetas:Number(x.produto_alterado)===1?['PRODUTO ALTERADO APÓS LIBERAÇÃO']:[]})),

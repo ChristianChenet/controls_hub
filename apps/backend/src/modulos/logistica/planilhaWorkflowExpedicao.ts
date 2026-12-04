@@ -13,8 +13,8 @@ export function consolidarPedidosPlanilha(cards:R[],metas:R[]){
 }
 export async function consultarPlanilhaWorkflow(empresa:number,body:unknown){
  const d=z.object({etapas:z.array(z.string().refine(c=>etapasExpedicao.some(e=>e.codigo===c&&e.integrada))).min(1).max(20),filtros:z.record(z.unknown()).default({})}).parse(body),inicio=Date.now();
- let etapas=[...new Set(d.etapas)];const pedido=Number(d.filtros.pedido);
- if(d.filtros.pedido_observacao!=='1'&&Number.isSafeInteger(pedido)&&pedido>0){const candidatas=await etapasPedidoReplicaExpedicao(empresa,{pedido});if(candidatas.etapas.length)etapas=etapas.filter(e=>candidatas.etapas.includes(e));}
+ let etapas=[...new Set(d.etapas)];const pedido=String(d.filtros.pedido_busca||d.filtros.pedido||'').trim();
+ if(d.filtros.pedido_observacao!=='1'&&pedido){const candidatas=await etapasPedidoReplicaExpedicao(empresa,{pedido});if(candidatas.etapas.length)etapas=etapas.filter(e=>candidatas.etapas.includes(e));}
  const cards:R[]=[],fontes:R[]=[];let proxima=0;
  async function fila(){while(proxima<etapas.length){const etapa=etapas[proxima++],c=await consultarColunaExpedicao(empresa,{...d.filtros,etapa,pagina:0,atualizar:'0'},{limite:50000,somenteReplica:true});if(!('atualizado_em' in c))throw new Error('Etapa ainda não disponível na réplica.');if(c.total!==c.linhas.length)throw new Error('Há muitos registros. Reduza o período para visualizar sem omitir pedidos.');cards.push(...c.linhas.map(l=>({...l,etapa})));fontes.push({etapa,atualizado_em:c.atualizado_em,pendente:c.replica_desatualizada});}}
  const resultados=await Promise.allSettled([fila(),fila()]);for(const r of resultados)if(r.status==='rejected')throw r.reason;

@@ -25,7 +25,7 @@ export async function documentosPedidoExpedicao(pool:sql.ConnectionPool,empresa:
  SELECT FILIAL AS filial,PESSOA AS pessoa,ENTRADA_SAIDA AS entrada_saida,NOTA_FISCAL AS numero,RTRIM(SERIE) AS serie,natureza,cfop,valor,emissao,ocorreu_em,usuario_decis,romaneio,lotes,cancelada
  FROM #EXP_NOTAS_PEDIDO ORDER BY ocorreu_em,NOTA_FISCAL;
  SELECT DISTINCT C.FILIAL AS filial,C.NOTA_FISCAL AS numero,RTRIM(C.SERIE) AS serie,C.PESSOA AS pessoa,
-   RTRIM(C.NATUREZA) AS natureza,C.MOVIMENTACAO_FISCAL AS cfop,C.VALOR_TOTAL AS valor,
+   RTRIM(C.NATUREZA) AS natureza,C.MOVIMENTACAO_FISCAL AS cfop,C.VALOR_TOTAL AS valor,C.QTDE_VOLUMES AS volumes,
    CONVERT(VARCHAR(23),C.DATA_EMISSAO,126) AS emissao,CONVERT(VARCHAR(23),COALESCE(C.DATA_INCLUSAO,C.DATA_EMISSAO),126) AS ocorreu_em,
    C.USUARIO_INCLUSAO AS usuario_decis,RTRIM(T.NOME) AS transportadora,
    N.FILIAL AS filial_nota,N.NOTA_FISCAL AS numero_nota,RTRIM(N.SERIE) AS serie_nota,N.lotes,CASE WHEN N.ENTRADA_SAIDA='E' THEN 'RETORNO' ELSE 'SAIDA' END AS sentido

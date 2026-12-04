@@ -8,7 +8,7 @@ export function iniciarIntegracaoSaidaEquipamentos(app:FastifyInstance){
  async function executar(){
   let processou=false,c:PoolClient|undefined;try{c=await banco.connect();
    if((await c.query('SELECT pg_try_advisory_lock(81729,2903) ok')).rows[0]?.ok)try{
-    const j=(await c.query("SELECT empresa_id,id FROM logistica_saidas_sessoes WHERE status='AGUARDANDO_INTEGRACAO' AND proxima_integracao_em<=NOW() ORDER BY criado_em LIMIT 1")).rows[0];
+    const j=(await c.query("SELECT empresa_id,id FROM logistica_saidas_sessoes WHERE status='AGUARDANDO_INTEGRACAO' AND proxima_integracao_em<=NOW() ORDER BY proxima_integracao_em,criado_em,id LIMIT 1")).rows[0];
     if(j){processou=true;try{await processarSaidaPendente(Number(j.empresa_id),Number(j.id));}catch(e){
      app.log.error({sessao:j.id,erro:(e as Error).message},'Falha na integração de saída. Pedidos já confirmados serão reconciliados.');
      const erro=(e as any).number===51001||e instanceof ConflitoIdentificacao||((e as any).constructor===Error&&!(e as any).code)?(e as Error).message:'Não foi possível confirmar toda a integração. Os pedidos já confirmados serão preservados. Retome a integração para continuar.';

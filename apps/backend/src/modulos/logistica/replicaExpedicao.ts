@@ -228,7 +228,7 @@ export async function lerPedidosReplicaExpedicao(
  const ordem=(filtro.priorizar_etiqueta==='1'?ordenarEtiqueta[grupo]+','+ordemBase:ordemBase)+",dados->>'id'";
  const comeco=Date.now();
  const {rows:[resultado]}=await banco.query(`
-  WITH ${sqlCardsTrocasECancelados}, sincronizacao AS (
+  WITH ${sqlCardsTrocasECancelados.replace('($6::bigint IS NULL OR $28::boolean OR',"($6::bigint IS NULL OR $28::boolean OR $27::text<>'' OR")}, sincronizacao AS (
    SELECT atualizado_em,(atualizado_em<now()-interval '15 minutes' OR invalidado_em>=atualizado_em) AS desatualizado FROM logistica_expedicao_sincronizacoes
    WHERE empresa_id=$1 AND etapa=$2 AND versao=$3 AND totais IS NOT NULL
     AND (($24::text='' AND $25::text='' AND $26::text='' AND NOT $28::boolean AND $29::text='AMBOS')
@@ -240,7 +240,7 @@ export async function lerPedidosReplicaExpedicao(
       AND (finalizacao_inicial='2025-01-01' OR (finalizacao_inicial<=$19::date AND finalizacao_final>=$20::date))))
   ), registros AS MATERIALIZED (
    SELECT ordem,pedido,dados,dados_atualizados_em,(${sqlEtiquetasCardExpedicao('logistica_expedicao_cards')} || CASE WHEN $2=ANY(ARRAY[${etapasAlertaCancelamento.map(e=>"'"+e+"'").join(',')}]::text[]) AND EXISTS(SELECT 1 FROM logistica_expedicao_pedidos_busca B WHERE B.empresa_id=$1 AND B.pedido_sequencial=(logistica_expedicao_cards.dados->>'pedido_sequencial')::bigint AND B.dados->>'possivel_cancelamento'='true') THEN ARRAY['Possível Cancelamento']::text[] ELSE ARRAY[]::text[] END) AS etiquetas_card FROM cards_base AS logistica_expedicao_cards
-   WHERE empresa_id=$1 AND etapa=$2 AND ($6::bigint IS NULL OR pedido=$6 OR $28::boolean OR EXISTS(SELECT 1 FROM busca B WHERE B.pedido_sequencial=(logistica_expedicao_cards.dados->>'pedido_sequencial')::bigint AND B.dados->'pedidos_origem' @> jsonb_build_array($6::bigint)))
+   WHERE empresa_id=$1 AND etapa=$2 AND ($6::bigint IS NULL OR pedido=$6 OR $28::boolean OR $27::text<>'' OR EXISTS(SELECT 1 FROM busca B WHERE B.pedido_sequencial=(logistica_expedicao_cards.dados->>'pedido_sequencial')::bigint AND B.dados->'pedidos_origem' @> jsonb_build_array($6::bigint)))
     AND ($7::bigint IS NULL OR lote=$7)
     AND (($36::text IS NULL AND $37::text IS NULL) OR EXISTS (
      SELECT 1 FROM logistica_expedicao_pedidos_busca B
@@ -283,11 +283,11 @@ export async function lerPedidosReplicaExpedicao(
       jsonb_array_elements_text(B.dados->'codigos_marketplace') M(codigo)
      WHERE B.empresa_id=logistica_expedicao_cards.empresa_id AND B.pedido_sequencial=(logistica_expedicao_cards.dados->>'pedido_sequencial')::bigint
       AND strpos(lower(M.codigo),$26)>0))
-    AND (NOT $28::boolean OR ($6::bigint IS NULL AND $27::text='') OR pedido=$6 OR EXISTS(
+    AND (($27::text='' AND NOT $28::boolean) OR ($6::bigint IS NULL AND $27::text='') OR pedido=$6 OR EXISTS(SELECT 1 FROM busca B WHERE B.pedido_sequencial=(logistica_expedicao_cards.dados->>'pedido_sequencial')::bigint AND B.dados->'pedidos_origem' @> jsonb_build_array($6::bigint)) OR EXISTS(SELECT 1 FROM busca B,jsonb_array_elements_text(COALESCE(B.dados->'codigos_marketplace','[]'::jsonb)) M(codigo) WHERE B.pedido_sequencial=(logistica_expedicao_cards.dados->>'pedido_sequencial')::bigint AND lower(trim(M.codigo))=$27) OR ($28::boolean AND EXISTS(
      SELECT 1 FROM logistica_expedicao_pedidos_busca B WHERE B.empresa_id=logistica_expedicao_cards.empresa_id
       AND B.pedido_sequencial=(logistica_expedicao_cards.dados->>'pedido_sequencial')::bigint
       AND (strpos(translate(lower(B.dados->>'observacao'),'áàâãäéèêëíìîïóòôõöúùûüçñ','aaaaaeeeeiiiiooooouuuucn'),$27)>0
-       OR strpos(translate(lower(B.dados->>'observacao_interna'),'áàâãäéèêëíìîïóòôõöúùûüçñ','aaaaaeeeeiiiiooooouuuucn'),$27)>0)))
+       OR strpos(translate(lower(B.dados->>'observacao_interna'),'áàâãäéèêëíìîïóòôõöúùûüçñ','aaaaaeeeeiiiiooooouuuucn'),$27)>0))))
     AND ($29::text='AMBOS' OR EXISTS(SELECT 1 FROM logistica_expedicao_pedidos_busca B
      WHERE B.empresa_id=logistica_expedicao_cards.empresa_id AND B.pedido_sequencial=(logistica_expedicao_cards.dados->>'pedido_sequencial')::bigint
       AND (B.dados->>'transferencia'='1')=($29='TRANSFERENCIAS')))

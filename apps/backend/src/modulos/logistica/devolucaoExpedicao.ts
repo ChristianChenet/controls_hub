@@ -1,3 +1,4 @@
+import {ampliarBuscaPedidoEcommerce} from './filtrosAdicionaisExpedicao.js';
 import {incluirNotasCanceladasPendentes} from './notasCanceladasPendentes.js';
 import {filtrarFretePendenteSql} from './fretePendenteExpedicao.js';
 import {aplicarTipoPedidoExpedicao} from './tipoPedidoExpedicao.js';
@@ -124,6 +125,7 @@ export function adaptarConsultaDevolucaoExpedicao(consulta:string){
 }
 
 export async function executarDevolucaoExpedicao(empresa:number,d:Record<string,any>,consulta:string,cotacoesXml='<cotacoes/>',documentosXml='<documentos/>',limite=20){
+ consulta=ampliarBuscaPedidoEcommerce(consulta);
  const inicio=Date.now(),a=await abrirDecisIdentificacao(empresa);
  try{
   const req=Object.assign(a.pool.request(),{overrides:{requestTimeout:30000}}).input('empresa_contexto',sql.Int,a.empresa);

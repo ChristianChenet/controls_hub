@@ -6,7 +6,7 @@ export const sqlSaldosSerieSaida="SET NOCOUNT ON;\n\nDECLARE @Empresa INT=@empre
 export async function consultarSaldosSerieSaida(db:sql.ConnectionPool|sql.Transaction,empresa:number,produto:number,serie:string|null){
  const r=await Object.assign(db instanceof sql.Transaction?new sql.Request(db):new sql.Request(db),{overrides:{requestTimeout:60000}}).input('empresa_contexto',sql.Int,empresa).input('produto',sql.Int,produto).input('serie',sql.VarChar(100),serie).query(sqlSaldosSerieSaida+`
  SELECT Filial filial,NumeroSerie serie,Fisico quantidade,SemiNovos quantidade_seminovos FROM #SER WHERE Fisico>0.000001 OR SemiNovos>0.000001;
- SELECT S.FILIAL filial,S.QTDE_SALDO quantidade FROM dbo.CEMOVQTDEITEM S WHERE S.EMPRESA=@Empresa AND S.ITEM=@Item AND S.TIPO_QTDE=9;`);
+ SELECT F.FILIAL filial,ISNULL(dbo.BUSCASALDO(@Empresa,F.FILIAL,@Item,9,GETDATE()),0) quantidade FROM dbo.CGFILIAL F WHERE F.EMPRESA=@Empresa AND F.FlagSituacao=1;`);
  const sets=r.recordsets as sql.IRecordSet<any>[];return {series:sets[0] as SaldoSerieSaida[],totais:sets[1] as {filial:number;quantidade:number}[]};
 }
 export function planejarSaldoSaida(series:SaldoSerieSaida[],totais:{filial:number;quantidade:number}[],selecionada:number,quantidade:number,serie:string,ean:string,permitidas:number[]):PlanoSaldoSaida{
@@ -35,7 +35,7 @@ export async function consultarSaldosSerieSaidaLote(db:sql.ConnectionPool|sql.Tr
  SET NOCOUNT ON;IF OBJECT_ID('tempdb..#SAIDA_SERIES') IS NOT NULL DROP TABLE #SAIDA_SERIES;
  DECLARE @xmlSeries XML=CAST(@lista AS XML);SELECT X.N.value('.','varchar(100)') serie INTO #SAIDA_SERIES FROM @xmlSeries.nodes('/s/i') X(N);
  `+prefixo+`SELECT Filial filial,NumeroSerie serie,Fisico quantidade,SemiNovos quantidade_seminovos FROM #SER WHERE Fisico>0.000001 OR SemiNovos>0.000001;
- SELECT S.FILIAL filial,S.QTDE_SALDO quantidade FROM dbo.CEMOVQTDEITEM S WHERE S.EMPRESA=@Empresa AND S.ITEM=@Item AND S.TIPO_QTDE=9;DROP TABLE #SAIDA_SERIES;`);
+ SELECT F.FILIAL filial,ISNULL(dbo.BUSCASALDO(@Empresa,F.FILIAL,@Item,9,GETDATE()),0) quantidade FROM dbo.CGFILIAL F WHERE F.EMPRESA=@Empresa AND F.FlagSituacao=1;DROP TABLE #SAIDA_SERIES;`);
  const sets=r.recordsets as sql.IRecordSet<any>[];return{series:sets[0] as SaldoSerieSaida[],totais:sets[1] as {filial:number;quantidade:number}[]};
 }
 export type CacheSaldoSaida=Map<number,{diretas:Awaited<ReturnType<typeof consultarSaldosSerieSaida>>;completo?:Awaited<ReturnType<typeof consultarSaldosSerieSaida>>}>;
