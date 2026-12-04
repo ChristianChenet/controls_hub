@@ -1,3 +1,4 @@
+import {validarIntegridadeComprasDecis} from './validarIntegridadeComprasDecis.js';
 import {documentarSeminovos} from './documentoSeminovos.js';
 import {randomUUID} from 'node:crypto';
 import sql from 'mssql';
@@ -42,6 +43,7 @@ export async function lancarRecebimentoComprasDecis(
   `)).recordset[0];
   if(anterior){
    if(anterior.chave!==chave)throw new ConflitoIdentificacao('Esta nota já foi lançada no Decis em outra conferência.');
+   await validarIntegridadeComprasDecis(t,a.empresa,nota,volumes,anterior);
    await t.rollback();ativa=false;
    const {chave:_chave,...resultado}=anterior;
    return resultado;
@@ -95,6 +97,7 @@ export async function lancarRecebimentoComprasDecis(
    }
 
   }
+  await validarIntegridadeComprasDecis(t,a.empresa,nota,volumes,romaneio);
   if(simular)await t.rollback();
   else await t.commit();
   ativa=false;

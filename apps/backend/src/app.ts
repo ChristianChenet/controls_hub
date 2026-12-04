@@ -1,3 +1,4 @@
+import {registrarCompressaoJson} from './http/compressaoJson.js';
 import {gerarPdfEdiTransportadora} from './modulos/logistica/pdfEdiTransportadora.js';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
@@ -555,6 +556,7 @@ async function resolverUsuarioLogin(login: string) {
 
 export async function criarApp() {
   const app = Fastify({ logger: true });
+  registrarCompressaoJson(app);
 
   await app.register(cors, {
     origin: true,
@@ -914,10 +916,11 @@ export async function criarApp() {
 
   app.get('/api/auth/sessao', { preHandler: (app as any).autenticar }, async (request) => {
     const usuarioSessao = obterUsuarioSessao(request);
-    const empresas = await listarEmpresasDoUsuario(usuarioSessao!.id);
-    const permissoes = usuarioSessao!.empresaAtivaId
-      ? await listarCodigosPermissaoUsuario(usuarioSessao!.id, usuarioSessao!.empresaAtivaId)
-      : [];
+    const [empresas,permissoes,preferencias] = await Promise.all([
+      listarEmpresasDoUsuario(usuarioSessao!.id),
+      usuarioSessao!.empresaAtivaId ? listarCodigosPermissaoUsuario(usuarioSessao!.id,usuarioSessao!.empresaAtivaId) : Promise.resolve([]),
+      obterPreferenciasInterfaceUsuario(usuarioSessao!.id)
+    ]);
 
     return sucesso({
       usuario: {
@@ -927,7 +930,7 @@ export async function criarApp() {
         administrador: usuarioSessao!.administrador,
         superadmin: usuarioSessao!.superadmin,
         empresaAtivaId: usuarioSessao!.empresaAtivaId,
-        preferencias_interface: await obterPreferenciasInterfaceUsuario(usuarioSessao!.id)
+        preferencias_interface: preferencias
       },
       empresas,
       permissoes

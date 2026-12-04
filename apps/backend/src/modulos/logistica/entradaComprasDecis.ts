@@ -1,3 +1,4 @@
+import {validarIntegridadeComprasDecis} from './validarIntegridadeComprasDecis.js';
 import {randomUUID} from 'node:crypto';
 import sql from 'mssql';
 import {abrirDecisIdentificacao,gravarCodigosDecisNaTransacao} from './identificacaoDecis.js';
@@ -40,6 +41,7 @@ export async function lancarEntradaComprasDecis(
   `)).recordset[0];
   if(anterior){
    if(anterior.chave!==chave)throw new ConflitoIdentificacao('Esta nota já foi lançada no Decis em outra conferência.');
+   await validarIntegridadeComprasDecis(t,a.empresa,nota,volumes,anterior);
    await t.rollback();ativa=false;
    const {chave:_chave,...resultado}=anterior;
    return resultado;
@@ -54,6 +56,7 @@ export async function lancarEntradaComprasDecis(
     ...v,sem_serie:v.numero_serie===null,codigo_produto:String(v.produto),chave:randomUUID(),
    },operador,{removerTipo6Legado:true});
   }
+  await validarIntegridadeComprasDecis(t,a.empresa,nota,volumes,romaneio);
   if(simular)await t.rollback();
   else await t.commit();
   ativa=false;
