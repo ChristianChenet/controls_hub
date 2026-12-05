@@ -1,3 +1,4 @@
+import {aplicarSituacaoComercialDetalhe} from './situacaoComercialPedido.js';
 import {incluirEventosCancelamentoWorkflow} from './eventosCancelamentoWorkflow.js';
 import {etapasAlertaCancelamento,possivelCancelamento} from './sinaisPedidoWorkflow.js';
 import {corrigirEstagioRemessaVendaFutura} from './estagioRemessaVendaFutura.js';
@@ -477,7 +478,7 @@ export async function detalheExpedicao(empresa:number,query:unknown):Promise<Rec
  const carregar=async()=>{
   if(d.servico_documento)return carregarDetalheExpedicao(empresa,d);
   const cfg=await obterConfiguracaoExpedicao(empresa);
-  const chave=JSON.stringify(['vinculos-lotes-v20-modal-notas',d]);
+  const chave=JSON.stringify(['vinculos-lotes-v21-situacao-faturamento',d]);
   const salvo=await lerDetalheReplica(empresa,chave,cfg.versao).catch(()=>null);
   if(salvo)return salvo;
   return comVagaLeituraExpedicao(empresa,async()=>{
@@ -623,6 +624,7 @@ async function carregarDetalheExpedicao(empresa:number,query:unknown):Promise<Re
   const movimentosConferencia=[...(detalhe.pedido_completo?.movimentos_serie??detalhe.movimentos_serie??[]).filter((m:any)=>!semSerie.has(String(m.codigo))),...documentosPedido.romaneios.filter((m:any)=>semSerie.has(String(m.codigo)))];
   const conferencia=apurarConferenciaPedido(detalhe.pedido_completo.itens,movimentosConferencia,semSerie);detalhe.conferencia_pedido={...conferencia,produtos:conferencia.produtos.map(({movimentos,...p}:any)=>p)};
   const {rows:[conferenciaProcessada]}=await banco.query("SELECT dados FROM logistica_expedicao_conferencias_cards WHERE empresa_id=$1 AND pedido_sequencial=$2 AND lote=$3",[empresa,d.pedido_sequencial,d.lote??0]);
+  aplicarSituacaoComercialDetalhe(detalhe,documentosPedido.itens_decis);
   detalhe.pedido.ultima_conferencia_em=d.lote!=null?(conferenciaProcessada?.dados?.conferencia_completa?conferenciaProcessada.dados.ultima_conferencia_em:null):conferencia.fechado?documentosPedido.romaneios.filter((m:any)=>Number(m.instrucao)===2902&&m.situacao==='E'&&m.status_estoque==='E'&&Number(m.quantidade)>0).map((m:any)=>String(m.ocorreu_em??'')).filter(Boolean).sort().at(-1)??null:null;
   const nomeAtual=(v:string)=>v==='Separado'?'Equipamento Conferido':v==='Mercadoria entregue / retirada'?'Equipamento Entregue/ Retirada':v;
   detalhe.etapa_atual=nomeAtual(detalhe.etapa_atual);

@@ -1,3 +1,4 @@
+import {sincronizarIndicadoresPedidosExpedicao} from './buscaLocalExpedicao.js';
 import {reconciliarCoberturaWorkflow} from './coberturaPedidosWorkflow.js';
 import {etapasExpedicao} from './etapasExpedicao.js';
 import {sincronizarDivergenciasEstoque} from './divergenciasEstoqueExpedicao.js';
@@ -18,7 +19,7 @@ export function iniciarSincronizacaoExpedicao(log:{warn:(dados:object,mensagem:s
    if(!completa)return;
    if(!coberturaEmAndamento){coberturaEmAndamento=true;void(async()=>{const empresas=await banco.query('SELECT DISTINCT empresa_id FROM logistica_expedicao_sincronizacoes');for(const e of empresas.rows)if(ativo)await reconciliarCoberturaWorkflow(Number(e.empresa_id),(empresa,alvo)=>ativo?atualizarDetalheExpedicao(empresa,alvo):Promise.resolve());})().catch(erro=>log.warn({motivo:erro instanceof Error?erro.message:String(erro)},'Checagem de cobertura do Workflow pendente')).finally(()=>{coberturaEmAndamento=false;});}
    const empresas=await banco.query('SELECT DISTINCT empresa_id FROM logistica_expedicao_sincronizacoes');
-   for(const e of empresas.rows)try{await sincronizarObservacoesWorkflow(Number(e.empresa_id));}catch(erro){log.warn({motivo:erro instanceof Error?erro.message:String(erro)},'Observações do Workflow aguardam renovação');}
+   for(const e of empresas.rows)try{await sincronizarIndicadoresPedidosExpedicao(Number(e.empresa_id));await sincronizarObservacoesWorkflow(Number(e.empresa_id));}catch(erro){log.warn({motivo:erro instanceof Error?erro.message:String(erro)},'Observações do Workflow aguardam renovação');}
    const {rows:[tarefa]}=await banco.query(`
     SELECT empresa_id,etapa,finalizacao_inicial='2025-01-01' AS renovar_finalizacao,
      (totais IS NULL OR (finalizacao_inicial='2025-01-01'

@@ -72,11 +72,12 @@ export async function sincronizarBuscaExpedicao(empresa:number,pedidosSequenciai
     LEFT JOIN LIMITES Limite ON Limite.ReferenciaDocumento=CONCAT('PV',RIGHT('00000000'+CONVERT(VARCHAR(20),P.PEDIDOSEQUENCIAL),8)) AND Limite.ordem=1
     WHERE P.EMPRESA=@empresa AND P.DATA_EMISSAO>=CONVERT(DATE,'20250101',112) AND (@ids IS NULL OR P.PEDIDOSEQUENCIAL IN(SELECT X.N.value('@id','int') FROM @selecionados.nodes('/p/i') X(N))) 
     OPTION(RECOMPILE,MAXDOP 1);`);
+  const conferidas=await lerQuantidadesConferidas(a.pool,a.empresa,pedidosSequenciais);
   const agrupados=new Map<number,Record<string,any>>();
   for(const linha of resultado.recordset){
    const id=Number(linha.pedido_sequencial),antes=agrupados.get(id);
    const codigos=JSON.parse(linha.codigos_marketplace||'[]').map((i:{codigo:string})=>i.codigo);
-   agrupados.set(id,{...linha,integracoes:JSON.parse(linha.integracoes||'[]'),codigos_marketplace:codigos,
+   agrupados.set(id,{...linha,quantidade_conferida_pedido:conferidas.get(id)??0,integracoes:JSON.parse(linha.integracoes||'[]'),codigos_marketplace:codigos,
     observacao:[antes?.observacao,linha.observacao].filter(Boolean).join('\n'),
     observacao_interna:[antes?.observacao_interna,linha.observacao_interna].filter(Boolean).join('\n')});
   }
@@ -136,5 +137,46 @@ export async function sincronizarObservacoesWorkflow(empresa:number,idsForcados?
  const instante=new Date().toISOString(),linhas=[...valores.values()].map(v=>({id:v.id,dados:{observacao:v.observacao,observacao_interna:v.observacao_interna,possivel_cancelamento:!!v.cancelamento_logistica_em||possivelCancelamento(v.observacao,v.observacao_interna),cancelamento_logistica_em:v.cancelamento_logistica_em,cancelamento_logistica_usuario:v.cancelamento_logistica_usuario,cancelamento_logistica_comentario:v.cancelamento_logistica_comentario,observacoes_workflow_atualizadas_em:instante}}));
  await banco.query(`UPDATE logistica_expedicao_pedidos_busca B SET dados=B.dados||X.dados FROM jsonb_to_recordset($2::jsonb) X(id bigint,dados jsonb) WHERE B.empresa_id=$1 AND B.pedido_sequencial=X.id`,[empresa,JSON.stringify(linhas).replace(/\\u0000/g,'')]);
  return {pedidos:linhas.length};
+ }finally{await a.pool.close();}
+}
+
+async function lerQuantidadesConferidas(pool:sql.ConnectionPool,empresa:number,pedidosSequenciais?:number[]){
+  const conferencias=await limitarRequestDecis(pool.request(),20000)
+   .input('empresa',sql.Int,empresa).input('ids',sql.NVarChar(sql.MAX),pedidosSequenciais?'<p>'+pedidosSequenciais.map(n=>'<i id="'+n+'"/>').join('')+'</p>':null).query(`
+    SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;SET LOCK_TIMEOUT 1000;SET DEADLOCK_PRIORITY LOW;
+    DECLARE @x XML=CAST(@ids AS XML);
+    SELECT C.PEDIDO pedido_sequencial,I.ITEM codigo,SUM(CASE WHEN C.INSTRUCAO=2908 THEN -ABS(CAST(I.QUANTIDADE AS FLOAT)) ELSE ABS(CAST(I.QUANTIDADE AS FLOAT)) END) quantidade
+    FROM dbo.VDORCAMENTOC C JOIN dbo.VDORCAMENTOI I ON I.EMPRESA=C.EMPRESA AND I.FILIAL=C.FILIAL AND I.ORCAMENTO=C.ORCAMENTO
+    JOIN dbo.VDPVENDAC P ON P.EMPRESA=C.EMPRESA AND P.PEDIDOSEQUENCIAL=C.PEDIDO
+    WHERE C.EMPRESA=@empresa AND C.INSTRUCAO IN(2902,2908) AND C.SITUACAO='E' AND C.STATUS_ESTOQUE='E' AND P.DATA_EMISSAO>='20250101'
+      AND (@ids IS NULL OR P.PEDIDOSEQUENCIAL IN(SELECT X.N.value('@id','int') FROM @x.nodes('/p/i') X(N)))
+      AND EXISTS(SELECT 1 FROM dbo.VDPVENDAI PI WHERE PI.EMPRESA=P.EMPRESA AND PI.FILIAL=P.FILIAL AND PI.COLECAO=P.COLECAO AND PI.PESSOA=P.PESSOA AND PI.PEDIDO=P.PEDIDO AND PI.ITEM=I.ITEM AND PI.QTDE_PEDIDA>0)
+    GROUP BY C.PEDIDO,I.ITEM OPTION(RECOMPILE,MAXDOP 1);`);
+  const conferidas=new Map<number,number>();for(const c of conferencias.recordset){const id=Number(c.pedido_sequencial);conferidas.set(id,(conferidas.get(id)??0)+Math.max(0,Number(c.quantidade)));}
+ return conferidas;
+}
+
+const indicadoresRecentes=new Map<number,number>(),indicadoresEmAndamento=new Map<number,Promise<{pedidos:number}>>();
+export function sincronizarIndicadoresPedidosExpedicao(empresa:number,forcar=false):Promise<{pedidos:number}>{
+ const atual=indicadoresEmAndamento.get(empresa);if(atual)return atual;
+ if(!forcar&&(indicadoresRecentes.get(empresa)??0)>Date.now())return Promise.resolve({pedidos:0});
+ const trabalho=carregarIndicadoresPedidosExpedicao(empresa).then(r=>{indicadoresRecentes.set(empresa,Date.now()+15*60000);return r;}).finally(()=>indicadoresEmAndamento.delete(empresa));
+ indicadoresEmAndamento.set(empresa,trabalho);return trabalho;
+}
+async function carregarIndicadoresPedidosExpedicao(empresa:number){
+ const a=await abrirDecisIdentificacao(empresa);try{
+  const r=await limitarRequestDecis(a.pool.request(),20000).input('empresa',sql.Int,a.empresa).query(`
+   SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;SET LOCK_TIMEOUT 1000;SET DEADLOCK_PRIORITY LOW;
+   SELECT P.PEDIDOSEQUENCIAL pedido_sequencial,P.STATUS status_pedido,SUM(CAST(ISNULL(I.QuantidadeFaturada,0) AS FLOAT)) quantidade_faturada_pedido
+   FROM dbo.VDPVENDAC P LEFT JOIN dbo.VDPVENDAI I ON I.EMPRESA=P.EMPRESA AND I.FILIAL=P.FILIAL AND I.COLECAO=P.COLECAO AND I.PESSOA=P.PESSOA AND I.PEDIDO=P.PEDIDO
+   WHERE P.EMPRESA=@empresa AND P.DATA_EMISSAO>='20250101'
+   GROUP BY P.PEDIDOSEQUENCIAL,P.STATUS OPTION(RECOMPILE,MAXDOP 1);`);
+  const conferidas=await lerQuantidadesConferidas(a.pool,a.empresa),instante=new Date().toISOString();
+  const linhas=r.recordset.map(v=>({id:Number(v.pedido_sequencial),dados:{status_pedido:v.status_pedido,quantidade_faturada_pedido:Number(v.quantidade_faturada_pedido??0),quantidade_conferida_pedido:conferidas.get(Number(v.pedido_sequencial))??0,indicadores_decis_atualizados_em:instante}}));
+  const c=await banco.connect();try{await c.query('BEGIN');await c.query("SET LOCAL lock_timeout='2s';SET LOCAL statement_timeout='20s'");await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['busca-workflow-'+empresa]);
+   for(let i=0;i<linhas.length;i+=500)await c.query(`UPDATE logistica_expedicao_pedidos_busca B SET dados=B.dados||X.dados FROM jsonb_to_recordset($2::jsonb) X(id bigint,dados jsonb) WHERE B.empresa_id=$1 AND B.pedido_sequencial=X.id AND (B.dados->'status_pedido' IS DISTINCT FROM X.dados->'status_pedido' OR B.dados->'quantidade_faturada_pedido' IS DISTINCT FROM X.dados->'quantidade_faturada_pedido' OR B.dados->'quantidade_conferida_pedido' IS DISTINCT FROM X.dados->'quantidade_conferida_pedido')`,[empresa,JSON.stringify(linhas.slice(i,i+500))]);
+   await c.query('COMMIT');
+  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+  return {pedidos:linhas.length};
  }finally{await a.pool.close();}
 }

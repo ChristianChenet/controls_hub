@@ -1,3 +1,4 @@
+import {situacaoPedidoDecis} from './situacaoComercialPedido.js';
 import {banco} from '../../banco/conexao.js';
 
 type Registro=Record<string,any>;
@@ -97,13 +98,14 @@ export function statusIntegracoesDasNotas(valores:string|Registro[]|null|undefin
 export async function enriquecerStatusCardsExpedicao<T extends {linhas:Registro[]}>(empresa:number,coluna:T):Promise<T>{
  const ids=[...new Set(coluna.linhas.map(l=>Number(l.pedido_sequencial)).filter(Number.isSafeInteger))];
  if(!ids.length)return coluna;
- const {rows}=await banco.query(`SELECT pedido_sequencial,dados->'integracoes' AS integracoes
+ const {rows}=await banco.query(`SELECT pedido_sequencial,dados->'integracoes' AS integracoes,dados AS comercial
   FROM logistica_expedicao_pedidos_busca WHERE empresa_id=$1 AND pedido_sequencial=ANY($2::bigint[])`,[empresa,ids]);
  const porPedido=new Map(rows.map(r=>[Number(r.pedido_sequencial),r.integracoes]));
+ const comercial=new Map(rows.map(r=>[Number(r.pedido_sequencial),r.comercial]));
  const {rows:passagens}=await banco.query(`SELECT pedido_sequencial,lote FROM logistica_expedicao_passagens_busca
   WHERE empresa_id=$1 AND pedido_sequencial=ANY($2::bigint[]) AND etapa IN('SEPARADO','ENTREGUE_RETIRADA')`,[empresa,ids]);
  const passou=new Set(passagens.map(p=>p.pedido_sequencial+':'+p.lote));
- return {...coluna,linhas:coluna.linhas.map(l=>{const integracoes=statusIntegracoesDasNotas(porPedido.get(Number(l.pedido_sequencial)),l.notas_lote??undefined);return {...l,status_integracoes:integracoes,
+ return {...coluna,linhas:coluna.linhas.map(l=>{const integracoes=statusIntegracoesDasNotas(porPedido.get(Number(l.pedido_sequencial)),l.notas_lote??undefined);return {...l,status_integracoes:integracoes,situacao_pedido_decis:situacaoPedidoDecis(comercial.get(Number(l.pedido_sequencial))?.status_pedido),situacao_pedido_decis_codigo:comercial.get(Number(l.pedido_sequencial))?.status_pedido??null,quantidade_faturada_pedido:comercial.get(Number(l.pedido_sequencial))?.quantidade_faturada_pedido??null,quantidade_conferida_pedido:comercial.get(Number(l.pedido_sequencial))?.quantidade_conferida_pedido??null,
   etiquetas:etiquetasCardExpedicao(l,integracoes,passou.has(l.pedido_sequencial+':'+(l.lote??0)))
    .filter(t=>(!t.startsWith('Any - ')&&!t.startsWith('Intelipost - ')||t===etiquetaSemIntelipost)&&!(t==='ENT. PARCIAL'&&l.parcial&&!l.servico)&&!(['DEVOLVIDO','DEVOLUÇÃO PARCIAL'].includes(t)&&Number(l.quantidade_devolvida)>0))};})};
 }

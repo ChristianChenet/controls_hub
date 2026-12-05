@@ -130,7 +130,7 @@ function ProgressoAnalise({mensagem,percentual,ocultar}:{mensagem:string;percent
 }
 
 export function ordenarPedidosAnalise(pedidos:R[],coluna:string,direcao:'asc'|'desc'){
- const numericas=new Set(['pedido','volumes','peso','total','cubagem']);
+ const numericas=new Set(['pedido','volumes','peso','total','cubagem','quantidade_faturada_pedido','quantidade_conferida_pedido']);
  const valor=(p:R)=>coluna==='etapas'?p.etapas.map((e:string)=>etapasExpedicao.find(x=>x.codigo===e)?.nome??e).join(' · ')+' '+p.etiquetas.join(' · '):p[coluna];
  return [...pedidos].sort((a,b)=>{const av=valor(a),bv=valor(b),vazioA=av==null||av==='',vazioB=bv==null||bv==='';if(vazioA||vazioB)return vazioA===vazioB?Number(a.pedido)-Number(b.pedido):vazioA?1:-1;const diferenca=numericas.has(coluna)?Number(av)-Number(bv):comparadorTexto.compare(String(av),String(bv));return diferenca*(direcao==='asc'?1:-1)||Number(a.pedido)-Number(b.pedido);});
 }
